@@ -1,0 +1,81 @@
+{
+  "schema": "pickbench/2",
+  "count": 3,
+  "exportedAt": "2026-12-22T03:11:00.000Z",
+  "items": [
+    {
+      "platform": "天猫",
+      "itemId": "000001",
+      "skuId": "00000101",
+      "url": "https://detail.tmall.com/item.htm?id=000001&skuId=00000101",
+      "title": "双层棉保暖上衣",
+      "shop": "演示店铺 1",
+      "selectedOptions": [
+        "墨绿",
+        "L"
+      ],
+      "price": 89,
+      "priceLabel": "券后价",
+      "currency": "CNY",
+      "attributes": {
+        "材质": "95% 棉",
+        "面料克重": "260 g/m²",
+        "领型": "圆领"
+      },
+      "group": "演示 · 保暖衣",
+      "decision": "保留",
+      "detailImageUrls": [],
+      "note": "叠穿备选",
+      "capturedAt": "2026-12-22T03:00:00.000Z"
+    },
+    {
+      "platform": "京东",
+      "itemId": "000002",
+      "skuId": "000002",
+      "url": "https://item.jd.com/000002.html",
+      "title": "轻暖磨毛打底衫",
+      "shop": "演示店铺 2",
+      "selectedOptions": [
+        "燕麦",
+        "L"
+      ],
+      "price": 79.9,
+      "priceLabel": "页面价",
+      "currency": "CNY",
+      "attributes": {
+        "材质": "棉混纺",
+        "领型": "圆领"
+      },
+      "group": "演示 · 保暖衣",
+      "decision": "待定",
+      "detailImageUrls": [],
+      "note": "询问客服确认克重",
+      "capturedAt": "2026-12-22T03:01:00.000Z"
+    },
+    {
+      "platform": "淘宝",
+      "itemId": "000003",
+      "skuId": "00000301",
+      "url": "https://item.taobao.com/item.htm?id=000003&skuId=00000301",
+      "title": "加厚圆领保暖衣",
+      "shop": "演示店铺 3",
+      "selectedOptions": [
+        "藏蓝",
+        "L"
+      ],
+      "price": 109,
+      "priceLabel": "页面价",
+      "currency": "CNY",
+      "attributes": {
+        "材质": "92% 棉",
+        "面料克重": "315 g/m²",
+        "领型": "圆领"
+      },
+      "group": "演示 · 保暖衣",
+      "decision": "首选",
+      "detailImageUrls": [],
+      "note": "优先考虑克重",
+      "capturedAt": "2026-12-22T03:02:00.000Z"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "name": "pickbench",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Local, cross-store product comparison for Tampermonkey",
+  "license": "MIT",
+  "author": "李洲权 (https://lzqai.com/)",
+  "homepage": "https://lzqai.com/",
+  "repository": "github:lzqai/pickbench",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --check pickbench.user.js && node --test test/*.test.cjs",
+    "test:browser": "node test/browser.cjs",
+    "read": "node tools/read.cjs"
+  },
+  "devDependencies": {
+    "jsdom": "26.1.0",
+    "playwright": "1.65.2"
+  }
+}
