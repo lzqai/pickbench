@@ -2,7 +2,7 @@
 
 把分散在不同商城、不同标签页里的商品，放进同一张可以校正的对比表。
 
-[安装油猴脚本](https://raw.githubusercontent.com/lzqai/pickbench/main/pickbench.user.js) · [支持范围与验证](docs/coverage.md) · [本机识图](docs/ocr.md) · [反馈问题](https://github.com/lzqai/pickbench/issues) · [李洲权的个人官网](https://lzqai.com/)
+[在 Greasy Fork 安装](https://greasyfork.org/zh-CN/scripts/612349) · [用三件保暖衣看怎么比](https://lzqai.com/blog/pickbench-product-comparison/) · [支持范围与验证](docs/coverage.md) · [本机识图](docs/ocr.md) · [反馈问题](https://github.com/lzqai/pickbench/issues) · [李洲权的个人官网](https://lzqai.com/)
 
 ![三件演示上衣的对比界面，第二件缺少面料克重](docs/compare.png)
 
@@ -10,7 +10,7 @@
 
 ## 三步开始
 
-1. 在桌面浏览器安装 [Tampermonkey](https://www.tampermonkey.net/)。点上方安装链接，查看脚本及匹配范围后安装。若只看到代码，可把 [pickbench.user.js](pickbench.user.js) 下载并从管理面板的「实用工具」导入。Chrome 可参考[允许用户脚本的官方说明](https://www.tampermonkey.net/faq.php?ext=dhdg&q=Q209)。
+1. 在桌面浏览器安装 [Tampermonkey](https://www.tampermonkey.net/)。打开 [Greasy Fork](https://greasyfork.org/zh-CN/scripts/612349)，点「安装此脚本」，核对匹配范围后确认。也可以从 [GitHub 直接安装](https://raw.githubusercontent.com/lzqai/pickbench/main/pickbench.user.js)，两种方式选一种即可。若只看到代码，可下载 [pickbench.user.js](pickbench.user.js) 并从管理面板的「实用工具」导入。Chrome 可参考[允许用户脚本的官方说明](https://www.tampermonkey.net/faq.php?ext=dhdg&q=Q209)。
 2. 打开商品详情，选好规格，等页面更新价格，再点左下角「＋ 加入对比」。若需要参数和图片，请先展开参数、滚动到图文详情。换一个标签页或商城，继续加入。单击左侧工具条上的收起按钮可缩小入口。
 3. 点「清单」。在表头点「校正」修改单价、计价说明、参数、分组或备注。清单过长时，按组查看。每组可以选一件首选，原首选会自动改为保留。
 
@@ -73,6 +73,8 @@ npm run test:browser
 修复适配时请提交能复现问题的最小模拟 DOM 和测试。反馈请附浏览器、油猴版本、平台、页面路径类型、期望字段和实际内容。请先隐去账号、跟踪参数、订单或收货信息。更多见[贡献说明](CONTRIBUTING.md)。
 
 ## English
+
+[Install from Greasy Fork](https://greasyfork.org/en/scripts/612349) · [Comparing three thermal shirts with PickBench](https://lzqai.com/en/blog/pickbench-product-comparison/)
 
 PickBench is a local-first Tampermonkey userscript with a Chinese interface. Save the variant you selected, compare attributes across stores, verify image evidence and export HTML, CSV or restorable JSON. Optional Windows OCR runs separately. Only supported product pages are matched. Storefronts, login requirements and regional price displays vary. See [coverage](docs/coverage.md) for test limits.
 
