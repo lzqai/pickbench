@@ -1,8 +1,8 @@
 {
   "name": "pickbench",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
-  "description": "Local, cross-store product comparison for Tampermonkey",
+  "description": "Capture selected product variants, prices and specs locally for comparison with an AI assistant.",
   "license": "MIT",
   "author": "李洲权 (https://lzqai.com/)",
   "homepage": "https://lzqai.com/",

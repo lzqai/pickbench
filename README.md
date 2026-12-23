@@ -1,18 +1,29 @@
 # 比选清单 PickBench
 
-把分散在不同商城、不同标签页里的商品，放进同一张可以校正的对比表。
+**先在浏览器里采集你选好的商品，再把资料交给 AI 做购买对比。**
 
-[在 Greasy Fork 安装](https://greasyfork.org/zh-CN/scripts/612349) · [用三件保暖衣看怎么比](https://lzqai.com/blog/pickbench-product-comparison/) · [支持范围与验证](docs/coverage.md) · [本机识图](docs/ocr.md) · [反馈问题](https://github.com/lzqai/pickbench/issues) · [李洲权的个人官网](https://lzqai.com/)
+只发链接，AI 可能打不开商品页，也可能看到另一款的价格。比选清单 PickBench 是李洲权开发的开源油猴脚本。它把当前页面的已选规格、价格条件和商品参数整理成一份清单，你可以核对后点「复制给 AI」，或导出 JSON 给本地助手读取。清单保存在本地，无需 API 密钥，脚本不会自动上传。
+
+[在 Greasy Fork 安装](https://greasyfork.org/zh-CN/scripts/612349) · [官网教程 · 把三件保暖衣的资料交给 AI](https://lzqai.com/blog/pickbench-product-comparison/) · [李洲权个人官网 · lzqai.com](https://lzqai.com/) · [支持范围与验证](docs/coverage.md) · [本机识图](docs/ocr.md) · [反馈问题](https://github.com/lzqai/pickbench/issues)
+
+## AI 会收到什么
+
+打开[实际复制出的示例文本](examples/copy-for-ai.txt)，可以看到一段对比要求和三件虚构商品的资料。每件商品保留自己的规格、计价条件、参数和备注。把它粘贴到 AI 对话中，再补充你的需求。
+
+> 我想买一件 100 元以内、能穿在衬衫里的保暖衣。按我选的款式，哪件显示的是券后价？哪件还缺面料克重？请把缺失值标为未知，告诉我还要向卖家确认什么。
+
+示例里，墨绿色 L 码的 89 元是券后价，燕麦色 L 码的 79.90 元是页面价，面料克重未知。只看价格无法判断哪件更薄。复制内容会带上已核对的图片序号和结论，原图和未核对的 OCR 文字不会进入剪贴板。
 
 ![三件演示上衣的对比界面，第二件缺少面料克重](docs/compare.png)
 
 例如，三件保暖衣的标题都写着「加厚」，其中一件的克重只出现在详情图里。先选好颜色、尺码，再把三件商品加入清单。点「只看差异」比较已知参数，点「待核实」查看哪件还缺数据。找到对应图片后，在「校正」里补上克重，勾选已核对的图号，选出本组首选。
 
-## 三步开始
+## 从采集到提问
 
 1. 在桌面浏览器安装 [Tampermonkey](https://www.tampermonkey.net/)。打开 [Greasy Fork](https://greasyfork.org/zh-CN/scripts/612349)，点「安装此脚本」，核对匹配范围后确认。也可以从 [GitHub 直接安装](https://raw.githubusercontent.com/lzqai/pickbench/main/pickbench.user.js)，两种方式选一种即可。若只看到代码，可下载 [pickbench.user.js](pickbench.user.js) 并从管理面板的「实用工具」导入。Chrome 可参考[允许用户脚本的官方说明](https://www.tampermonkey.net/faq.php?ext=dhdg&q=Q209)。
 2. 打开商品详情，选好规格，等页面更新价格，再点左下角「＋ 加入对比」。若需要参数和图片，请先展开参数、滚动到图文详情。换一个标签页或商城，继续加入。单击左侧工具条上的收起按钮可缩小入口。
 3. 点「清单」。在表头点「校正」修改单价、计价说明、参数、分组或备注。清单过长时，按组查看。每组可以选一件首选，原首选会自动改为保留。
+4. 点「复制给 AI」，检查内容后再粘贴到对话框。用能读取本机文件的助手时，可选「导出文件 → 清单备份 JSON」，指定文件让它读取。普通网页聊天需要你自行粘贴或附上文件。JSON 可能包含图片地址和识别原文，分享前请先检查。
 
 **试用**　下载[虚构示例 JSON](https://raw.githubusercontent.com/lzqai/pickbench/main/examples/demo.json)，在任一支持的商品页点「清单 → 导入清单」。确认预览后再写入。示例中使用了虚构编号和价格，未包含商家图片。截图里的上衣是测试用插图。
 
@@ -76,6 +87,8 @@ npm run test:browser
 
 [Install from Greasy Fork](https://greasyfork.org/en/scripts/612349) · [Comparing three thermal shirts with PickBench](https://lzqai.com/en/blog/pickbench-product-comparison/)
 
-PickBench is a local-first Tampermonkey userscript with a Chinese interface. Save the variant you selected, compare attributes across stores, verify image evidence and export HTML, CSV or restorable JSON. Optional Windows OCR runs separately. Only supported product pages are matched. Storefronts, login requirements and regional price displays vary. See [coverage](docs/coverage.md) for test limits.
+PickBench captures the variant, price conditions and specifications you see in your browser so you can ask an AI assistant to compare products, even when it cannot open the store links. Review the list and choose **复制给 AI** (Copy for AI). Paste the [formatted text](examples/copy-for-ai.txt) into your chat and add your budget and requirements. You can also export JSON for a local assistant. PickBench does not send your list to an AI service.
+
+This open-source Tampermonkey userscript has a Chinese interface. It supports offline HTML reports, CSV exports, restorable JSON and optional Windows OCR. See [coverage](docs/coverage.md) for site and test limits.
 
 [MIT](LICENSE) · [李洲权 / Zhouquan Li](https://lzqai.com/) · [GitHub](https://github.com/lzqai/pickbench)
