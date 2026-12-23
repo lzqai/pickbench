@@ -1,10 +1,10 @@
 // ==UserScript==
-// @name         比选清单 PickBench · 跨平台商品对比
-// @name:en      PickBench · Local product comparison
+// @name         PickBench for AI · 一键采集商品信息，交给你的 AI 分析
+// @name:en      PickBench for AI · Capture Product Details for Your AI Assistant
 // @namespace    https://lzqai.com/
-// @version      2.0.1
-// @description  采集商品页的已选规格、价格和参数，复制给 AI 按你的预算和需求做对比，或导出 JSON 交给本地助手。支持淘宝、天猫、京东、1688、拼多多、苏宁、唯品会、抖音和亚马逊。清单保存在本地，不自动上传。
-// @description:en Capture selected variants, prices and specs from product pages. Copy them into an AI chat to compare options or export JSON for a local assistant. No automatic uploads. Chinese UI.
+// @version      2.0.2
+// @description  AI 打不开商品链接，或遇到登录、人机验证？在你正常打开的商品页一键采集已选规格、价格和参数，复制给自己的 AI 比价选购，也可导出 JSON。支持淘宝、天猫、京东、1688、拼多多、苏宁、唯品会、抖音和亚马逊。清单保存在本地，不自动上传。
+// @description:en When a store link leads to a login or a verification prompt, capture the variant, price and specs from the page you opened. Copy the details to your own AI assistant or export JSON. No automatic uploads. Chinese UI.
 // @author       李洲权
 // @license      MIT
 // @homepageURL  https://lzqai.com/

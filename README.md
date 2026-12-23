@@ -1,8 +1,10 @@
-# 比选清单 PickBench
+# PickBench for AI · 一键采集商品信息，交给你的 AI 分析
 
-**先在浏览器里采集你选好的商品，再把资料交给 AI 做购买对比。**
+**AI 打不开商品链接，也能帮你选。** 你在浏览器里选好款式，点「＋ 加入对比」。收齐几件商品后，点「复制给 AI」，把规格、价格条件和参数粘贴给常用的 AI，告诉它预算和用途。
 
-只发链接，AI 可能打不开商品页，也可能看到另一款的价格。比选清单 PickBench 是李洲权开发的开源油猴脚本。它把当前页面的已选规格、价格条件和商品参数整理成一份清单，你可以核对后点「复制给 AI」，或导出 JSON 给本地助手读取。清单保存在本地，无需 API 密钥，脚本不会自动上传。
+PickBench for AI（原名「比选清单 PickBench」）是李洲权开发的开源油猴脚本。AI 直接访问商城时可能遇到登录、人机验证，或只看到默认款。用这份清单，AI 无需再打开商品链接。商城要求验证时，仍由你在浏览器里正常完成。
+
+清单保存在本地，也可导出 JSON 给本地助手读取。脚本无需 API 密钥，不会自动上传。
 
 [在 Greasy Fork 安装](https://greasyfork.org/zh-CN/scripts/612349) · [官网教程 · 把三件保暖衣的资料交给 AI](https://lzqai.com/blog/pickbench-product-comparison/) · [李洲权个人官网 · lzqai.com](https://lzqai.com/) · [支持范围与验证](docs/coverage.md) · [本机识图](docs/ocr.md) · [反馈问题](https://github.com/lzqai/pickbench/issues)
 
@@ -27,7 +29,9 @@
 
 **试用**　下载[虚构示例 JSON](https://raw.githubusercontent.com/lzqai/pickbench/main/examples/demo.json)，在任一支持的商品页点「清单 → 导入清单」。确认预览后再写入。示例中使用了虚构编号和价格，未包含商家图片。截图里的上衣是测试用插图。
 
-**从旧版迁移**　先在「淘宝天猫 · 商品对比清单」导出 JSON 备份，保留原文件，再安装 PickBench。安装新版后可停用旧脚本，避免两个悬浮入口重叠。打开新版清单导入原文件，检查数量和选项。旧脚本的本地存储不会被自动删除。导入也接受只含 JSON 的 TXT。
+**从 2.0.0 或 2.0.1 升级**　2.0.2 更改了脚本名称。先在旧版导出全部清单的 JSON 备份。若脚本管理器把它当作新安装，先停用旧版，再在新版导入备份，核对商品数量和规格。原清单仍在时无需重复导入。
+
+**从最早的淘宝天猫版迁移**　先在「淘宝天猫 · 商品对比清单」导出 JSON 备份，保留原文件，再安装 PickBench。安装新版后可停用旧脚本，避免两个悬浮入口重叠。打开新版清单导入原文件，检查数量和选项。旧脚本的本地存储不会被自动删除。导入也接受只含 JSON 的 TXT。
 
 ## 适用页面
 
@@ -87,7 +91,9 @@ npm run test:browser
 
 [Install from Greasy Fork](https://greasyfork.org/en/scripts/612349) · [Comparing three thermal shirts with PickBench](https://lzqai.com/en/blog/pickbench-product-comparison/)
 
-PickBench captures the variant, price conditions and specifications you see in your browser so you can ask an AI assistant to compare products, even when it cannot open the store links. Review the list and choose **复制给 AI** (Copy for AI). Paste the [formatted text](examples/copy-for-ai.txt) into your chat and add your budget and requirements. You can also export JSON for a local assistant. PickBench does not send your list to an AI service.
+**PickBench for AI** captures the selected variant, price conditions and specifications in your browser. If the store requires a login or human verification, complete it yourself. Your AI assistant can then compare the details you share without opening the store links. Review the list and choose **复制给 AI** (Copy for AI). Paste the [formatted text](examples/copy-for-ai.txt) into your chat and add your budget and requirements. You can also export JSON for a local assistant. PickBench does not send your list to an AI service.
+
+Version 2.0.2 renames the script. Export a JSON backup before updating. If your manager creates a separate installation, disable the old copy and import the backup into the new one if needed.
 
 This open-source Tampermonkey userscript has a Chinese interface. It supports offline HTML reports, CSV exports, restorable JSON and optional Windows OCR. See [coverage](docs/coverage.md) for site and test limits.
 
