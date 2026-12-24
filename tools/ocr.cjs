@@ -20,12 +20,17 @@ function publicImage(value) {
       /\.(?:jpe?g|png|webp|gif|avif)(?:![-\w]+)?$/i.test(url.pathname);
   } catch {return false;}
 }
-function jobs(data) {
-  const seen=new Set(), list=[];
+function jobs(data,{alternates=false}={}) {
+  const seen=new Map(), list=[];
   data.items.forEach((p,i)=>(p.detailImageUrls||[]).forEach((url,j)=>{
-    if (publicImage(url) && !seen.has(url)) {
-      seen.add(url);
-      list.push({url,item:i+1,number:j+1});
+    if (!publicImage(url)) return;
+    const hit=seen.get(url);
+    if (!hit) {
+      const job={url,item:i+1,number:j+1};
+      seen.set(url,job);
+      list.push(job);
+    } else if (alternates) {
+      (hit.alternates||=[]).push({item:i+1,number:j+1});
     }
   }));
   return list;
@@ -47,15 +52,30 @@ async function fetchImage(url) {
   return Buffer.concat(chunks);
 }
 function localImage(root,job) {
-  const dir=path.resolve(root,String(job.item));
-  if(!fs.lstatSync(dir).isDirectory()) throw Error('不是本地目录');
-  const base=String(job.number).padStart(3,'0');
-  for(const ext of ['png','jpg','jpeg','webp','gif','avif']) {
-    const file=path.join(dir,base+'.'+ext);
-    if(!fs.existsSync(file)) continue;
-    const stat=fs.lstatSync(file);
-    if(!stat.isFile() || stat.size>MAX_FILE) throw Error('图片不支持或超过 12 MB');
-    return fs.readFileSync(file);
+  const rootDir=path.resolve(root);
+  const rootStat=fs.lstatSync(rootDir);
+  if(rootStat.isSymbolicLink() || !rootStat.isDirectory()) throw Error('不是本地目录');
+  if(job?.alternates!==undefined && !Array.isArray(job.alternates)) throw Error('无效的图片位置');
+  const locations=[job,...(job?.alternates||[])];
+  for(const loc of locations) {
+    if(!Number.isInteger(loc?.item) || loc.item<1 || !Number.isInteger(loc?.number) || loc.number<1)
+      throw Error('无效的图片位置');
+    const dir=path.join(rootDir,String(loc.item));
+    let dirStat;
+    try { dirStat=fs.lstatSync(dir); }
+    catch(e) { if(e && e.code==='ENOENT') continue; throw e; }
+    if(dirStat.isSymbolicLink() || !dirStat.isDirectory()) throw Error('不是本地目录');
+    const base=String(loc.number).padStart(3,'0');
+    for(const ext of ['png','jpg','jpeg','webp','gif','avif']) {
+      const file=path.join(dir,base+'.'+ext);
+      let stat;
+      try { stat=fs.lstatSync(file); }
+      catch(e) { if(e && e.code==='ENOENT') continue; throw e; }
+      if(stat.isSymbolicLink() || !stat.isFile() || stat.size>MAX_FILE) throw Error('图片不支持或超过 12 MB');
+      const data=fs.readFileSync(file);
+      if(data.length>MAX_FILE) throw Error('图片不支持或超过 12 MB');
+      return data;
+    }
   }
   return null;
 }
@@ -127,7 +147,7 @@ async function main(args) {
   if(!file || !(offline ? args.length===3 : mode==='--fetch' && args.length===2))
     throw Error('用法：node tools/ocr.cjs 文件.json --local 图片目录   或   node tools/ocr.cjs 文件.json --fetch');
   if(process.platform!=='win32') throw Error('此可选工具需要 Windows 10/11 的本机 OCR。');
-  const list=jobs(read(file));
+  const list=jobs(read(file),{alternates:offline});
   if(!list.length) throw Error('没有支持的详情图。请先展开图文详情，再次加入对比并导出。');
   if(list.length>300) throw Error('一次最多识别 300 张，请先在清单里分组导出。');
   const processOCR=engine(), images=[];

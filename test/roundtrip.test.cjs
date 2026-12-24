@@ -102,7 +102,7 @@ test('offline reader accepts the demo and OCR input cannot point to arbitrary ho
 });
 test('counts one product with missing information, even if its other fields are complete',t=>{
   const f=harness(); t.after(f.finish);f.api.writeChanges(f.api.parseBackup(demo)); f.click('list');
-  assert.equal(f.get('[data-mode="todo"]').textContent,'待核实 1');
+  assert.equal(f.get('[data-mode="todo"]').textContent,'待核实 1 件');
   f.click('mode',1);assert.doesNotMatch(f.get('tbody').textContent,/领型/);
   assert.match(f.get('tbody').textContent,/面料克重/);
 });

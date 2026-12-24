@@ -111,8 +111,22 @@ async function run() {
     assert.equal(await get('tbody th').getByText('领型',{exact:true}).count(),0);
     await act('mode',2);
     assert.equal(await get('tbody th').getByText('面料克重',{exact:true}).count(),1);
-    await act('mode',0);await act('ai');
-    assert.ok((await page.evaluate(()=>window.copied)).includes('商品数据'));
+    const clip=()=>page.evaluate(()=>window.copied);
+    await act('ai');
+    assert.equal(await clip(),undefined);
+    assert.equal(await get('dialog img,dialog a').count(),0);
+    const safeText=await get('#ai-text').textContent();
+    assert.match(safeText,/商品数据/);assert.match(safeText,/领型/);
+    assert.doesNotMatch(safeText,/备注|商品链接|叠穿备选/);
+    await snapshot('ai-desktop');
+    await get('#ai-notes').check();await act('ai-next');
+    assert.equal(await get('#ai-text mark.current').count(),1);
+    await page.keyboard.press('Escape');
+    assert.equal(await get('.chosen').getAttribute('data-mode'),'todo');
+    assert.equal(await clip(),undefined);
+    await act('ai');await act('copy-ai');
+    assert.equal(await clip(),safeText);
+    await act('mode',0);
     const saved=[];
     for(const type of ['html','csv','json']){
       const pending=page.waitForEvent('download');
@@ -149,12 +163,96 @@ async function run() {
         horizontal:scroll.scrollWidth>scroll.clientWidth+1,visible:dlg.getBoundingClientRect().bottom<=innerHeight+1};
     });
     assert.deepEqual(await fit(),{dialog:true,bar:true,horizontal:true,visible:true});
+    await act('ai');
+    assert.equal(await get('#ai-notes').isChecked(),false);
+    assert.equal(await get('#ai-links').isChecked(),false);
+    await snapshot('ai-mobile');
+    await get('#ai-notes').check();await get('#ai-links').check();
+    await act('ai-next');
+    for(const width of [390,320]){
+      await page.setViewportSize({width,height:640});
+      assert.deepEqual(await fit(),{dialog:true,bar:true,horizontal:false,visible:true});
+      assert.ok(await get('[data-do=copy-ai]').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+      assert.ok(await get('#ai-text').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    }
+    assert.equal(await clip(),safeText);
+    const included=await get('#ai-text').textContent();
+    assert.match(included,/叠穿备选/);assert.match(included,/商品链接/);
+    assert.doesNotMatch(included,/短绒|fixture-/);
+    await act('copy-ai');assert.equal(await clip(),included);
+    await page.setViewportSize({width:390,height:844});
     await act('amend');await snapshot('edit-mobile');
     assert.equal((await fit()).dialog,true);
     await act('back');await act('close');
     assert.equal(await get('dialog[open]').count(),0);
+
+    // Use the actual file picker and shadow UI, with synthetic products and memory-only GM storage.
+    await page.setViewportSize({width:1280,height:862});
+    await act('list');
+    await get('#pics').uncheck();
+    await act('amend');
+    await get('#price').fill('85');
+    await get('#note').fill('领口偏紧，选大一码');
+    await act('save');
+    const unknown={url:'https://item.taobao.com/item.htm?id=77111',itemId:'77111',title:'演示手套',
+      capturedAt:'2026-12-24T00:00:00Z',note:'先量掌围',price:39};
+    await upload({schema:'pickbench/2',count:1,items:[unknown]});await act('commit');
+    const baseline=await records(), imageCount=requests.length;
+    const mixed=structuredClone(again);
+    mixed.items[0].note='常规尺码';
+    mixed.items[1].note='';
+    mixed.items[2].price=99;
+    mixed.items.push({...unknown,note:'',price:45},
+      {...mixed.items[0],capturedOptions:['墨绿','XL'],selectedOptions:['墨绿','XL']});
+    mixed.count=mixed.items.length;
+    const summary=async()=> (await get('#import-counts').innerText()).replace(/\s+/g,'');
+    const choose=i=>get('input[name="import-'+i+'"][value=replace]').check();
+    await upload(mixed);
+    assert.match(await summary(),/新增1件跳过4件替换0件/);
+    assert.equal(await get('[data-import="3"] input').count(),0);
+    assert.equal(await get('dialog img').count(),0);
+    assert.equal((await fit()).horizontal,false);
+    await snapshot('import-desktop');
+    await choose(0);assert.match(await summary(),/跳过3件替换1件.*覆盖1件/);
+    await act('back');assert.deepEqual(await records(),baseline);
+    await page.setViewportSize({width:390,height:844});
+    await upload(mixed);await choose(0);
+    await snapshot('import-mobile');
+    for(const width of [390,320]){
+      await page.setViewportSize({width,height:700});
+      assert.deepEqual(await fit(),{dialog:true,bar:true,horizontal:false,visible:true});
+      assert.ok(await get('[data-do=commit]').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+    }
+    await page.evaluate(()=>{
+      const key=Object.keys(memory).find(k=>k.startsWith('pb2:product:') && memory[k].itemId==='000001');
+      memory[key].note='另一页刚核对过';
+    });
+    await act('commit');assert.equal(await get('[data-do=commit]').count(),0);
+    await act('repreview');assert.match(await summary(),/跳过4件替换0件/);
+    assert.match(await get('[data-import="0"]').innerText(),/另一页刚核对过/);
+    await get('.other>summary').click();
+    await get('[data-import="2"]>summary').click();await choose(2);
+    await act('commit');
+    const imported=await records();
+    assert.equal(imported.length,5);
+    assert.equal(imported[0].note,'另一页刚核对过');assert.equal(imported[0].price,85);
+    assert.equal(imported[1].note,baseline[1].note);assert.equal(imported[2].price,99);
+    assert.deepEqual(imported[3],baseline[3]);assert.deepEqual(imported[4].selectedOptions,['墨绿','XL']);
+
+    // A note-only edit must preserve imported values the editor cannot parse losslessly.
+    const special={...unknown,itemId:'77112',url:'https://item.taobao.com/item.htm?id=77112',
+      title:'演示样布',selectedOptions:['雾蓝 | 轻薄版','L  码'],price:0.125,priceLabel:'每克',
+      attributes:{说明:'第一行\r\n第二行'},evidence:['https://img.test.alicdn.com/old.jpg'],
+      capturedAt:'2026-12-25T00:00:00Z'};
+    await upload({schema:'pickbench/2',count:1,items:[special]});await act('commit');
+    const original=(await records()).find(p=>p.itemId===special.itemId);
+    await get('thead th').filter({hasText:special.title}).locator('[data-do=amend]').click();
+    await get('#note').fill('只改备注');await act('save');
+    const edited=(await records()).find(p=>p.itemId===special.itemId);
+    assert.deepEqual(edited,{...original,note:'只改备注',updatedAt:edited.updatedAt});
+    assert.equal(requests.length,imageCount);
     assert.deepEqual(errors,[]);
-    console.log('PASS chromium · capture, edit, rescan, distinct variants, undo, manual entry, import, differences, images, copy, HTML, CSV, JSON, OCR, 390px.');
+    console.log('PASS chromium · capture, edit, rescan, variants, undo, manual entry, import preview, selective replacement, stale preview, differences, images, copy, HTML, CSV, JSON, OCR, 390/320px.');
   } catch(e) {
     console.error(errors.slice(0,4));
     console.error(await page.evaluate(()=>document.querySelector('#pickbench-2')?.shadowRoot?.querySelector('#message')?.textContent));
