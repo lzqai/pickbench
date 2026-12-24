@@ -129,7 +129,7 @@ async function run(){
     await page.evaluate(()=>{act('list');group('');});
     await seed('mixed');
     for(const [type,hash] of [['csv','28e866696fce0d396bf7fa843cd5f3ad78572bc865e5efddd7195a704adfcb2f'],
-      ['html','776b4ba53c240baad5e92e024ee6fb5221e5aa61b906c1e39d6247955ba897d7']]){
+      ['html','bb874491e347ade7b15d397d0b924c28db72617d3e272e378d9b7cf3272082fe']]){
       await page.evaluate(type=>{get('[data-mode=todo]').click();act('next-fields');act(type);},type);
       await ready();
       const pending=page.waitForEvent('download');

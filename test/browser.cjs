@@ -89,6 +89,48 @@ async function run() {
     await act('add');
     const after=await records();
     assert.equal(after.length,1);assert.equal(after[0].price,92);assert.equal(after[0].attributes.克重,'260 g/m²');assert.equal(after[0].note,'示例备注');
+    // Only the chosen locks expire, and only a subsequent capture supplies new values.
+    await act('list');await act('amend');
+    await get('#attrs').fill('克重：260 g/m²');
+    await get('#title').fill('演示上衣 · 手动校正');
+    await get('#shop').fill('演示店铺');
+    await get('#options').fill('雾蓝 | L 码');
+    await act('save');await act('amend');
+    const unlock=get('#unlock'),priceLock=unlock.locator('label').filter({hasText:'价格组'}).locator('input');
+    const materialLock=unlock.locator('label').filter({hasText:'参数 · 材质'}).locator('input');
+    assert.equal(await priceLock.isVisible(),false);
+    await unlock.locator('summary').click();
+    await priceLock.check();await materialLock.check();
+    await act('clear-unlock');
+    assert.equal(await unlock.locator('input:checked').count(),0);
+    await priceLock.check();
+    await get('#label').fill('手动说明');
+    assert.ok(await priceLock.isDisabled());assert.equal(await priceLock.isChecked(),false);
+    await get('#label').fill(after[0].priceLabel);await priceLock.check();
+    await get('#unlock-count').getByText('将解除 1 项').waitFor();
+    for(const [width,height] of [[1280,862],[390,844],[320,640]]){
+      await page.setViewportSize({width,height});
+      await unlock.evaluate(el=>el.closest('.form').scrollTop=el.closest('.form').scrollHeight);
+      assert.ok(await get('.form').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      assert.ok(await get('footer').evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().bottom<=innerHeight));
+      assert.ok(await materialLock.isVisible());
+      if (width!==320) await snapshot('selective-unlock-'+width);
+    }
+    await act('save');
+    const [unlocked]=await records();
+    assert.equal(unlocked.price,92);assert.equal(unlocked.priceSource,'手工校正');
+    assert.ok(!unlocked.manual.includes('price'));assert.ok(!Object.hasOwn(unlocked.attributes,'材质'));
+    await act('close');await act('add');
+    const [rescanned]=await records();
+    assert.equal(rescanned.price,88);assert.equal(rescanned.priceSource,'页面');
+    assert.deepEqual(rescanned.selectedOptions,['雾蓝','L 码']);
+    assert.deepEqual(rescanned.attributes,{'克重':'260 g/m²'});
+    await act('list');await act('amend');await unlock.locator('summary').click();
+    await materialLock.check();await act('save');
+    assert.ok(!Object.hasOwn((await records())[0].attributes,'材质'));
+    await act('close');await act('add');
+    assert.equal((await records())[0].attributes.材质,'棉');
+    await page.setViewportSize({width:1280,height:862});
     await page.locator('.skuItem').first().evaluate(e=>e.textContent='白色');
     await act('add');await act('list');
     assert.equal((await records()).length,2);
@@ -252,7 +294,7 @@ async function run() {
     assert.deepEqual(edited,{...original,note:'只改备注',updatedAt:edited.updatedAt});
     assert.equal(requests.length,imageCount);
     assert.deepEqual(errors,[]);
-    console.log('PASS chromium · capture, edit, rescan, variants, undo, manual entry, import preview, selective replacement, stale preview, differences, images, copy, HTML, CSV, JSON, OCR, 390/320px.');
+    console.log('PASS chromium · capture, edit, selective unlock, rescan, variants, undo, manual entry, import preview, selective replacement, stale preview, differences, images, copy, HTML, CSV, JSON, OCR, 390/320px.');
   } catch(e) {
     console.error(errors.slice(0,4));
     console.error(await page.evaluate(()=>document.querySelector('#pickbench-2')?.shadowRoot?.querySelector('#message')?.textContent));

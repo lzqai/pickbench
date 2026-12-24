@@ -8,7 +8,7 @@ PickBench for AI（原名「比选清单 PickBench」）是李洲权开发的开
 
 [在 Greasy Fork 安装](https://greasyfork.org/zh-CN/scripts/612349) · [官网教程 · 把三件保暖衣的资料交给 AI](https://lzqai.com/blog/pickbench-product-comparison/) · [李洲权个人官网 · lzqai.com](https://lzqai.com/) · [支持范围与验证](docs/coverage.md) · [本机识图](docs/ocr.md) · [反馈问题](https://github.com/lzqai/pickbench/issues)
 
-**2.1.0 更新**　导入前可逐件核对替换内容。清单支持跨段查找和补填参数。复制给 AI 前可核对全文，备注和链接每次默认关闭。仍使用原来的本机清单和 JSON 备份格式。
+**2.2.0 更新**　可以单独选择哪些手工校正项在下次采集时跟随页面更新。批量保存可能中断时，清单会提醒核对。离线 HTML 报告按商品编号分表，打印时包含核对结论和 OCR 全文。原清单和 JSON 备份仍可使用。
 
 ## AI 会收到什么
 
@@ -41,6 +41,18 @@ PickBench for AI（原名「比选清单 PickBench」）是李洲权开发的开
 
 **从最早的淘宝天猫版迁移**　先在「淘宝天猫 · 商品对比清单」导出 JSON 备份，保留原文件，再安装 PickBench。安装新版后可停用旧脚本，避免两个悬浮入口重叠。打开新版清单导入原文件，检查数量和选项。旧脚本的本地存储不会被自动删除。导入也接受只含 JSON 的 TXT。
 
+## 只让价格重新跟随页面
+
+点「校正」，展开「下次采集可更新哪些项？」，只勾选「价格组」，再保存校正。当前价格会保留。以后再次加入同一规格时，单价、价格区间、币种、计价说明和来源会一起更新。若页面未识别到价格，将显示「待核实」。
+
+商品名、已选规格、店铺和各项参数可以分别勾选。曾经手动移除的参数，解除保护后要等页面再次采到同名参数才会出现。未勾选的校正和本次新改的内容继续受保护。「清空选择」只撤回勾选，「取消」放弃整次编辑。
+
+## 遇到「操作尚未确认完成」
+
+其他标签页可能还在保存。先等保存结束，再点「查看批次」和「重新检查」。建议先备份全部分组，对照原文件核对商品、备注和首选。需要时可以重新导入并逐件检查预览。「稍后再看」只影响当前标签页。
+
+确认这批结果无误、其他标签页已停止保存后，勾选确认框，点「仅清除此批标记」。清除标记只会关闭这一批的提醒。脚本不会自动重做或撤销这批操作。无法识别的标记不能直接清除。
+
 ## 适用页面
 
 淘宝、天猫及天猫国际、京东、1688、拼多多网页、苏宁易购、唯品会、抖音商城商品分享页，以及亚马逊美国、日本、英国、德国、加拿大、法国、意大利、西班牙和澳大利亚站。
@@ -60,6 +72,8 @@ PickBench for AI（原名「比选清单 PickBench」）是李洲权开发的开
 | 表格整理 | CSV | 一行一件商品，包含原始币种、参数与图片地址。导入 Excel 时建议将长编号、SKU 设为文本，避免丢失前导零或精度 |
 | 备份、换机、识图 | JSON | 保留校正、分组和图片证据，可重新导入。按组筛选时也可以「备份全部」 |
 | 请 AI 协助分析 | 复制给 AI | 核对后复制所选分组的价格、规格、参数、待核实项等。备注和商品链接需单独勾选 |
+
+**阅读和打印报告**　普通对比表每块最多 4 件商品、40 个字段。参数格超过 4,000 且至少七成缺值时，报告按编号列出有值的商品，并用编号范围标明哪些商品未提供该项。点目录里的商品可跳到来源和核对记录。打印或转发前请检查备注和 OCR 原文。
 
 **导出大文件**　较大的 HTML 和 CSV 会显示生成进度，可以取消。生成完毕后，点「保存 HTML」或「保存 CSV」下载完整文件。翻段和筛选不影响内容。切换分组、关闭清单或更新记录后，原任务和待保存文件都会作废，请重新导出。
 
@@ -109,7 +123,9 @@ npm run test:browser
 
 **PickBench for AI** captures the selected variant, price conditions and specifications in your browser. If the store requires a login or human verification, complete it yourself. Your AI assistant can then compare the details you share without opening the store links. Choose **复制给 AI** (Copy for AI) to preview the full text for the selected group. Notes and product links are off by default each time. Confirm the copy, paste the [formatted text](examples/copy-for-ai.txt) into your chat and add your budget and requirements. You can also export JSON for a local assistant. PickBench does not send your list to an AI service.
 
-Version 2.1.0 adds a per-item import preview, direct editing of missing values and field navigation for large comparisons. Large HTML and CSV exports show progress. Choose Save when ready. Changing groups or updating the list invalidates the pending file.
+Version 2.2.0 lets you choose which corrected fields to refresh on the next capture. Review any potentially interrupted batch before clearing its reminder. Clearing a reminder leaves your products unchanged. Offline HTML reports use numbered tables and include full OCR text when printed.
+
+Preview backups before importing, fill in missing values directly and jump to fields in large comparisons. Large HTML and CSV exports show progress. Choose Save when ready. Changing groups or updating the list invalidates the pending file.
 
 Version 2.0.2 renamed the script. Export a JSON backup before updating. If your manager creates a separate installation, disable the old copy and import the backup into the new one if needed.
 

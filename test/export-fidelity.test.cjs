@@ -20,7 +20,8 @@ test('HTML references and review numbers agree after changing, clearing or resto
     const rows=f.api.parseBackup({schema,count:items.length,items});
     const before=JSON.stringify(rows);
     const doc=new JSDOM(f.api.report(rows));t.after(()=>doc.window.close());
-    const records=[...doc.window.document.querySelectorAll('details')];
+    assert.equal(doc.window.document.querySelector('details,[hidden]'),null);
+    const records=[...doc.window.document.querySelectorAll('article.source')];
     assert.equal(records.length,4);
     const expected=[[2],[],[],[2,1]];
     for(const [i,record] of records.entries()) {
@@ -44,7 +45,7 @@ test('reopening the editor shows the same saved evidence numbers as the report a
   const rows=f.api.readAll();
   const report=new JSDOM(f.api.report(rows));t.after(()=>report.window.close());
   assert.deepEqual(JSON.parse(f.get('.details pre').textContent).evidence,[2]);
-  assert.deepEqual(JSON.parse(report.window.document.querySelector('details pre').textContent).evidence,[2]);
+  assert.deepEqual(JSON.parse(report.window.document.querySelector('article.source pre').textContent).evidence,[2]);
   const text=f.api.toAI(rows);
   assert.deepEqual(JSON.parse(text.slice(text.indexOf('\n')+1))[0].已核对图片序号,[2]);
   assert.deepEqual([...rows[0].imageReview.evidence],[1]);

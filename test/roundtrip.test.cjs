@@ -50,7 +50,11 @@ test('CSV neutralizes formulas and report is inert including malicious strings a
   assert.equal(d.querySelectorAll('script,iframe,img,object,base').length,0);
   assert.ok(d.querySelector('meta[http-equiv]').content.includes("default-src 'none'"));
   assert.ok(d.querySelector('table').textContent.includes(item.title));
-  for(const el of d.links)assert.ok(el.rel.includes('noreferrer') && el.hostname);
+  for(const el of d.links){
+    const url=el.getAttribute('href');
+    if(url.startsWith('#')) assert.ok(d.getElementById(url.slice(1)));
+    else assert.ok(el.rel.includes('noreferrer') && el.hostname && el.protocol==='https:');
+  }
   f.api.writeChanges(rows);f.click('list');assert.equal(f.shadow.querySelectorAll('script,iframe,img,object,base').length,0);
   assert.equal(f.get('thead strong').textContent,item.title);
 });
@@ -58,8 +62,9 @@ test('storage failure rolls back a partially saved batch, with no unrelated keys
   const f=harness();t.after(f.finish);
   f.storage.set('other','preserve');const rows=f.api.parseBackup(demo);f.api.writeChanges([rows[0]]);
   const orig=f.w.GM_setValue;let count=0;
-  f.w.GM_setValue=(key,value)=>{if(++count===2)throw Error('quota');orig(key,value);};
+  f.w.GM_setValue=(key,value)=>{if(key.startsWith('pb2:product:') && ++count===2)throw Error('quota');orig(key,value);};
   assert.throws(()=>f.api.writeChanges(rows.slice(1)),/写入失败/);
+  assert.equal(count,2);
   assert.equal(f.storage.get('other'),'preserve');assert.equal(f.api.readAll().length,1);
 });
 test('manual correction survives recapture; original image order, annotations and price provenance remain',t=>{

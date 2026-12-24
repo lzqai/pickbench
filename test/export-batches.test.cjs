@@ -5,15 +5,15 @@ const {createHash}=require('node:crypto');
 const {harness}=require('./harness.cjs');
 const {samples}=require('./export-samples.cjs');
 
-// Golden UTF-8 outputs from the unmodified 4fe8117d script, Node 22.13, TZ=UTC.
+// CSV from the original 4fe8117d script. HTML uses numbered tables. Node 22.13, TZ=UTC.
 const golden={
-  small:['ee18f036861f9c3fc623793fcfe4906a800a169653c178e13f4d67c70a483cf5','59ef88e77733f6f5929183bd47a49540b728c0e15f552139619dd1a8e3f9d4a6'],
-  mixed:['28e866696fce0d396bf7fa843cd5f3ad78572bc865e5efddd7195a704adfcb2f','776b4ba53c240baad5e92e024ee6fb5221e5aa61b906c1e39d6247955ba897d7'],
-  sparse:['f0db77f505efcbf2f350549a66d0ffbe3c01ef80ba0d9475a8742a18b79eb92c','2f21fb9d7af4358328a56dd0b37ef0d8b30671569f236c39acf9ebcdcc562ac4'],
-  ocr:['6db2fbfe9a69e5f5f0285e1534445a6047c7bf17fa0e8d39d620fd57699d791e','f26cca7d9794699680d43fe09b61a82ea1ade6355c7c0ae9b4ec1eee5860a597'],
-  long:['40768944679fb22b54d88913b2c24236d87337750c11e3cc67db238776c2d01f','c12bd9f8f2766e03399170f298735663235facd0ec140ca071df5d07febc964c'],
-  edge:['a838bb7d95c02bf926c10d1420bcb0ca93d06041da51b132c60891ef386b6b10','6542722f4e29952fbcec2334dd4e3af5ddd3345746d4972099da6b8e5c51452d'],
-  wide:['bc16d219eefcc25fec845b18541f03a881df7515972d4fea8b1d08f4ef35d613','d7bfeb611971093ef50710ba6ba55c456f7abd992b01ff5985ba05835946d72f']
+  small:['ee18f036861f9c3fc623793fcfe4906a800a169653c178e13f4d67c70a483cf5','aad7b1f270a2fe098ecd75b7622dad1463e70c05e96361147f11cac83b317d6d'],
+  mixed:['28e866696fce0d396bf7fa843cd5f3ad78572bc865e5efddd7195a704adfcb2f','bb874491e347ade7b15d397d0b924c28db72617d3e272e378d9b7cf3272082fe'],
+  sparse:['f0db77f505efcbf2f350549a66d0ffbe3c01ef80ba0d9475a8742a18b79eb92c','b21ef31e612d095ac86f79bcd0e80a4f1edcd41a7df54146a32beecd9b92e952'],
+  ocr:['6db2fbfe9a69e5f5f0285e1534445a6047c7bf17fa0e8d39d620fd57699d791e','9eb82605cb7fd26a8737b9822fcca70c6600380a53adf24830132a6cc0295137'],
+  long:['40768944679fb22b54d88913b2c24236d87337750c11e3cc67db238776c2d01f','39ffb0e373d2cca645549716219cecd43ac714d0a7519e96953952f22f064254'],
+  edge:['a838bb7d95c02bf926c10d1420bcb0ca93d06041da51b132c60891ef386b6b10','f72453fcbf36d5de0b06180363e9d6ff38d3bdcda1ffac3f562559263522259d'],
+  wide:['bc16d219eefcc25fec845b18541f03a881df7515972d4fea8b1d08f4ef35d613','73dc9c0a440eb06ee5ea109d73617231a4cfe4fbf75571e3be2a3f619d5b83c2']
 };
 function setup(t,initial=samples('small')) {
   const f=harness(), {w,api}=f;
@@ -43,11 +43,14 @@ function setup(t,initial=samples('small')) {
   const load=name=>{
     const items=samples(name);
     api.uiState.items=api.parseBackup({schema:'tao-compare/1',count:items.length,items});
+    // The final save checks the original rows against GM even when the signal didn't change.
+    for(const k of f.storage.keys()) if(k.startsWith('pb2:product:')) f.storage.delete(k);
+    for(const p of api.uiState.items) f.storage.set(api.identity(p),structuredClone(p));
   };
   return {...f,files,flush,load,queue,clicks:()=>clicks};
 }
 
-test('all 14 downloaded blobs match pre-change UTF-8 bytes, including 990,000 blanks',async t=>{
+test('all 14 downloads match CSV and numbered HTML fixtures, including 990,000 gaps',async t=>{
   const tz=process.env.TZ;process.env.TZ='UTC';
   t.after(()=>{if(tz==null) delete process.env.TZ;else process.env.TZ=tz;});
   const f=setup(t);
@@ -101,6 +104,39 @@ test('errors discard partial output, retry works, close and edit cancel active j
   f.load('mixed');f.click('csv');f.flush();f.click('close');f.click('list');
   assert.ok(f.get('#export-job').hidden);
   assert.equal(f.files.length,1);
+});
+
+test('a product change before the signal invalidates a ready file even after the list was refreshed',t=>{
+  const f=setup(t,samples('ocr').slice(0,5));
+  f.click('html');f.flush();
+  assert.ok(f.get('[data-do=save-export]'));
+  const p=f.api.readAll()[0];
+  f.storage.set(f.api.identity(p),{...p,note:'另一页未发通知'});
+  f.get('[data-mode=todo]').click();
+  f.click('save-export');
+  assert.equal(f.files.length,0);
+  assert.ok(f.get('#export-job').hidden);
+  assert.match(f.get('#message').textContent,/已作废/);
+});
+
+test('small exports and JSON backups verify the requested scope even without a signal',t=>{
+  const rows=samples('small');
+  rows[2].group='另一组';
+  const f=setup(t,rows);
+  f.get('#groups').value='样例';
+  f.get('#groups').dispatchEvent(new f.w.Event('change',{bubbles:true}));
+  const [first,,outside]=f.api.readAll();
+  f.storage.delete(f.api.identity(outside));
+  f.click('json');f.click('csv');
+  assert.equal(f.files.length,2);
+  f.click('all-json');
+  assert.equal(f.files.length,2);
+  f.storage.set(f.api.identity(first),{...first,note:'未通知'});
+  for(const action of ['csv','html','json']){
+    f.click(action);f.flush();
+    assert.match(f.get('#message').textContent,/已作废/);
+    assert.equal(f.files.length,2);
+  }
 });
 
 test('a local removal, undo or opening import invalidates the generated file',t=>{

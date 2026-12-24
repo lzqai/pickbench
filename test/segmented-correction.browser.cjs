@@ -158,14 +158,26 @@ async function exercise(browser,width,height) {
   const csv=(await download('csv')).trim().split('\r\n').map(line=>line.slice(1,-1).split('","'));
   const html=await page.evaluate(text=>{
     const doc=new DOMParser().parseFromString(text,'text/html');
-    return [...doc.querySelectorAll('tr')].map(row=>[...row.cells].map(c=>c.textContent));
+    const fields={};
+    for(const table of doc.querySelectorAll('table.compare')){
+      const first=Number(table.dataset.start)-1;
+      const codes=[...table.querySelectorAll('thead b')].map(el=>Number(el.textContent));
+      if(!codes.length || codes.length>4 || codes.some((code,j)=>code!==first+j+1)) throw Error('Column order');
+      for(const row of table.querySelectorAll('tr[data-kind="attr"]')){
+        const key=row.cells[0].textContent.replace(/^参数 · /,'');
+        const values=fields[key]??=[];
+        if(values.length!==first || row.cells.length!==codes.length+1) throw Error('Missing or repeated columns');
+        values.push(...[...row.cells].slice(1).map(c=>c.textContent));
+      }
+    }
+    return fields;
   },await download('html'));
   assert.equal(csv.length,total+1);
-  assert.equal(html[0].length,total+1);
+  assert.equal(Object.keys(html).length,98);
   for(let j=1;j<=98;j++) {
     const k=field(j), index=csv[0].indexOf('参数·'+k);
     assert.deepEqual(csv.slice(1).map(row=>row[index]),expected.map(p=>p.attributes[k]));
-    assert.deepEqual(html.find(row=>row[0]===k).slice(1),expected.map(p=>p.attributes[k]));
+    assert.deepEqual(html[k],expected.map(p=>p.attributes[k]));
   }
   assert.deepEqual(errors,[]);
   await page.close();

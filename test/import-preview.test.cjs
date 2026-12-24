@@ -118,6 +118,36 @@ test('failed writes keep preview retryable, group choice adjustment never mutate
   f.click('commit');assert.equal(f.api.readAll()[1].decision,'保留');
 });
 
+test('legacy backup and OCR batches mark only changed rows and marker failure keeps the preview retryable',async t=>{
+  const f=setup(t,[item(1)]);
+  const url='https://img.test.alicdn.com/synthetic.jpg';
+  const rows=[item(1),item(2,[],{detailImageUrls:[url]}),item(3,[],{detailImageUrls:[url]})];
+  const real=f.w.GM_setValue, markers=[];
+  let reject=true;
+  f.w.GM_setValue=(key,value)=>{
+    if(key.startsWith('pb2:pending:')){
+      if(reject) throw Error('quota');
+      markers.push([value.kind,value.count]);
+    }
+    real(key,value);
+  };
+  await f.upload(backup(rows,'tao-compare/1'));
+  const before=snapshot(f);
+  f.click('commit');
+  assert.equal(snapshot(f),before);
+  assert.ok(f.get('[data-do=commit]'));
+  assert.match(f.get('#message').textContent,/写入失败/);
+  reject=false;
+  f.click('commit');
+  assert.equal(f.api.readAll().length,3);
+  await f.upload(backup(rows));f.click('commit'); // all skipped
+  await f.upload({schema:'pickbench-ocr/1',images:[{url,text:'虚构识别内容'}]});
+  f.click('commit');
+  assert.deepEqual(markers,[['import',2],['ocr',2]]);
+  assert.equal(f.api.readAll().filter(p=>p.ocr[0]?.text==='虚构识别内容').length,2);
+  assert.equal(f.api.uiState.pendingWrites.batches.length,0);
+});
+
 test('invalid identity or duplicate in the file blocks the entire import, including new rows',async t=>{
   const f=setup(t,[item(1)]),before=snapshot(f);
   for(const [invalid,message] of [[item(1,[],{itemId:''}),/编号/],[item(2,['L','墨绿']),/重复商品/]]){

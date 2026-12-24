@@ -24,8 +24,10 @@ node --test test/backup-consistency.test.cjs test/backup-ai-flow.test.cjs
 node test/segmented-correction.browser.cjs
 node test/large-list.browser.cjs
 node test/export-batches.browser.cjs
+node test/batch-review.browser.cjs
+node test/report.browser.cjs
 ```
 
-依次核对跨段补填与完整导出、4,000 格分段边界、文件生成与取消。大文件测试分别记录每批连续耗时和总耗时，并核对生成文件与原格式的字节是否一致。浏览器输出在本机 `reports/` 目录。
+依次核对跨段补填与完整导出、4,000 格分段边界、文件生成与取消、逐批清理提醒、离线报告打开和打印。大文件测试分别记录每批连续耗时和总耗时。CSV 和新版 HTML 各自比对固定样本。打印对照测试需要本地 Git 历史中有 2.1.0 版本，另行检查新旧报告的内容。浏览器输出在本机 `reports/` 目录。
 
 本项目采用 [MIT 许可](LICENSE)。

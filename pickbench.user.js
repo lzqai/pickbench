@@ -2,7 +2,7 @@
 // @name         PickBench for AI · 一键采集商品信息，交给你的 AI 分析
 // @name:en      PickBench for AI · Capture Product Details for Your AI Assistant
 // @namespace    https://lzqai.com/
-// @version      2.1.0
+// @version      2.2.0
 // @description  AI 打不开商品链接，或遇到登录、人机验证？在你正常打开的商品页一键采集已选规格、价格和参数，复制给自己的 AI 比价选购，也可导出 JSON。支持淘宝、天猫、京东、1688、拼多多、苏宁、唯品会、抖音和亚马逊。清单保存在本地，不自动上传。
 // @description:en When a store link leads to a login or a verification prompt, capture the variant, price and specs from the page you opened. Copy the details to your own AI assistant or export JSON. No automatic uploads. Chinese UI.
 // @author       李洲权
@@ -67,6 +67,10 @@
   const VERSION = 'pickbench/2';
   const PREFIX = 'pb2:product:';
   const SIGNAL = 'pb2:changed';
+  const PENDING = 'pb2:pending:';
+  const PENDING_V1 = PENDING+'v1:';
+  const MAX_PENDING = 64;
+  const batchKinds = ['batch','import','ocr','favorite'];
   const MAX_ROWS = 100;
   const MAX_BYTES = 32 * 1024 * 1024;
   const MAX_IMAGES = 100;
@@ -578,13 +582,68 @@
   }
   // Use both SKU and the original selected values. Some shops don't change the URL when switching variants.
   const identity = p => PREFIX + JSON.stringify([new URL(p.url).hostname,p.itemId,p.skuId,p.capturedOptions.map(clean).sort()]);
-  const readAll = () => GM_listValues().filter(k=>k.startsWith(PREFIX)).map(k=>GM_getValue(k)).filter(Boolean)
+  const readAll = (keys=GM_listValues()) => keys.filter(k=>k.startsWith(PREFIX)).map(k=>GM_getValue(k)).filter(Boolean)
     .map(normalize).sort((a,b)=>a.capturedAt.localeCompare(b.capturedAt));
   const same = (a,b) => JSON.stringify(a)===JSON.stringify(b);
-  function writeChanges(save, remove=[], expected) {
-    const current=readAll();
+  const sameRows = (a,b) => a.length===b.length && a.every((p,i)=>same(p,b[i]));
+  function validMarker(data) {
+    return plain(data) && Object.keys(data).length===4 && data.v===1 && batchKinds.includes(data.kind) &&
+      Number.isSafeInteger(data.count) && data.count>=2 && data.count<=2*MAX_ROWS &&
+      Number.isSafeInteger(data.started) && data.started>0 && data.started<=8640000000000000;
+  }
+  const atBatchLimit=keys=>keys.filter(k=>k.startsWith(PENDING_V1)).length>=MAX_PENDING;
+  // A pending batch may still be running in another tab. Never replay or expire it on read.
+  function pendingWrites(keys) {
+    const batches=[];
+    let unknown=0;
+    for (const key of keys) {
+      if (!key.startsWith(PENDING)) continue;
+      if (!key.startsWith(PENDING_V1) || !/^[0-9a-f]{32}$/.test(key.slice(PENDING_V1.length)) ||
+          batches.length>=MAX_PENDING) { unknown++; continue; }
+      try {
+        const data=GM_getValue(key,null);
+        if (data==null && !GM_listValues().includes(key)) continue;
+        if (validMarker(data)) batches.push({key,kind:data.kind,count:data.count,started:data.started});
+        else unknown++;
+      } catch { unknown++; }
+    }
+    batches.sort((a,b)=>b.started-a.started || a.key.localeCompare(b.key));
+    return {batches,unknown,full:atBatchLimit(keys)};
+  }
+  function finishBatch(batch) {
+    // Only this call's marker is eligible. Cleanup failure must never trigger business rollback.
+    try {
+      if (same(GM_getValue(batch.key,null),batch.data)) GM_deleteValue(batch.key);
+    } catch { /* Leave uncertain state for a later read. */ }
+  }
+  function beginBatch(keys,kind,count) {
+    const failure='写入失败，未更改商品。';
+    assert(!atBatchLimit(keys),'写入失败，待核对的操作已达上限。请先在清单内核对批次，再批量保存。');
+    assert(batchKinds.includes(kind),failure);
+    let batch;
+    try {
+      const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+      const key=PENDING_V1+id;
+      assert(!keys.includes(key) && GM_getValue(key,null)==null);
+      batch={key,data:{v:1,kind,count,started:Date.now()}};
+      GM_setValue(key,batch.data);
+      assert(same(GM_getValue(key,null),batch.data));
+      return batch;
+    } catch {
+      if (batch) finishBatch(batch);
+      throw Error(failure);
+    }
+  }
+  let writing=0;
+  function writeChanges(...args) {
+    writing++;
+    try { return applyChanges(...args); }
+    finally { writing--; }
+  }
+  function applyChanges(save, remove=[], expected, kind='batch') {
+    const keys=GM_listValues(), current=readAll(keys);
     // Check the same snapshot used for limits and rollback, before the first storage write.
-    if (expected && !same(current,expected)) return false;
+    if (expected && !sameRows(current,expected)) return false;
     const index=new Map(current.map(p=>[identity(p),p]));
     const changes = new Map(remove.map(k=>[k,null]));
     for (const p of save.map(normalize)) changes.set(identity(p),p);
@@ -599,7 +658,13 @@
       const value=GM_getValue(key,null);
       return value==null ? null : normalize(value);
     };
+    const batch=changes.size>=2 ? beginBatch(keys,kind,changes.size) : null;
+    let revision;
     try {
+      if (batch && !sameRows(readAll(),current)) {
+        finishBatch(batch);
+        return false;
+      }
       for (const [key,value] of changes) {
         // A different tab can change a later row while this batch is in progress.
         if (!same(readRow(key),index.get(key)??null)) throw conflict;
@@ -607,22 +672,29 @@
         if (value) GM_setValue(key,value); else GM_deleteValue(key);
         assert(same(readRow(key),value),'保存未成功，请检查油猴存储空间。');
       }
-      GM_setValue(SIGNAL,Date.now()+'-'+Math.random());
+      revision=Date.now()+'-'+Math.random();
+      GM_setValue(SIGNAL,revision);
     } catch (e) {
       let recovered=true;
       for (const key of applied.reverse()) {
         try {
           const saved=readRow(key), old=index.get(key)??null;
           if (same(saved,old)) continue;
-          // Never undo another tab's later correction. Still recover the other rows.
+          // Skip a visible peer edit. GM cannot make the check and restore atomic.
           if (!same(saved,changes.get(key))) { recovered=false; continue; }
           if (old) GM_setValue(key,old); else GM_deleteValue(key);
           if (!same(readRow(key),old)) recovered=false;
         } catch { recovered=false; }
       }
       if (!recovered) throw Error('存储异常，恢复未完成。请检查清单并导出剩余记录。');
+      if (batch) finishBatch(batch);
       if (e===conflict) throw conflict;
       throw Error('写入失败，已尝试恢复。请检查油猴存储空间。');
+    }
+    if (batch) {
+      // The signal may already have been replaced. Keep evidence if we cannot verify it.
+      try { if (GM_getValue(SIGNAL,null)===revision) finishBatch(batch); }
+      catch { /* Product writes already succeeded. */ }
     }
     return true;
   }
@@ -809,30 +881,109 @@
   function productLink(p,label) {
     return isExample(p) ? '<small>演示商品</small>' : link(p.url,label);
   }
+  // Ordinals are local to this report. They also distinguish variants with identical titles.
+  const reportNumber=i=>String(i+1).padStart(2,'0');
+  function* comparisonTables(items,rows,job) {
+    for (let start=0;start<items.length;start+=4) {
+      const group=items.slice(start,start+4);
+      const header=group.map((p,j)=>`<th scope="col"><b>${reportNumber(start+j)}</b> ${esc(p.platform)}<div>${esc(p.title)}</div></th>`).join('');
+      for (let at=0;at<rows.length;at+=40) {
+        yield `<section class="sheet"><table class="compare" data-start="${start+1}" style="min-width:${140+group.length*200}px">
+          <thead><tr><th scope="col">字段</th>${header}</tr></thead><tbody>`;
+        for (const f of rows.slice(at,at+40)) {
+          const label=f.kind==='attr'?'参数 · '+f.name:f.name;
+          const cells=group.map((p,j)=>{
+            const value=f.kind==='attr' ? (Object.hasOwn(p.attributes,f.name)?p.attributes[f.name]:'')
+              : f.cells.find(([i])=>i===start+j)?.[1];
+            return value ? '<td>'+esc(value)+'</td>' : '<td class="missing">未提供</td>';
+          });
+          yield `<tr data-kind="${esc(f.kind)}"><th scope="row">${esc(label)}</th>${cells.join('')}</tr>`;
+          job.done++;
+        }
+        yield '</tbody></table></section>';
+      }
+    }
+  }
+  // The real cells already follow product order. Emit the gaps between them as inclusive ranges.
+  function* compactTables(count,rows,job) {
+    yield '<h2 id="parameters">参数明细</h2><p>编号对应商品目录。范围包含首尾编号，例如 02–04 表示 02、03、04。</p>';
+    const range=(a,b)=>reportNumber(a)+(a===b?'':'–'+reportNumber(b));
+    for (let at=0;at<rows.length;at+=40) {
+      yield '<section class="sheet"><table class="compact"><thead><tr><th scope="col">参数</th><th scope="col">商品编号及原值</th><th scope="col">未提供的商品编号</th></tr></thead><tbody>';
+      for (const f of rows.slice(at,at+40)) {
+        const gaps=[];
+        let next=0;
+        yield '<tr><th scope="row">'+esc(f.name)+'</th><td>';
+        for (const [i,value] of f.cells) {
+          if (i>next) gaps.push(range(next,i-1));
+          yield '<div><b>'+reportNumber(i)+'</b> '+esc(value)+'</div>';
+          next=i+1;
+        }
+        if (next<count) gaps.push(range(next,count-1));
+        yield '</td><td>'+(gaps.join('、')||'无')+'</td></tr>';
+        job.done++;
+      }
+      yield '</tbody></table></section>';
+    }
+  }
   function* htmlParts(items,fields,job) {
-    const header=items.map(p=>`<th scope="col">${esc(p.platform)}<br>${isExample(p)?esc(p.title):link(p.url,p.title)}</th>`).join('');
+    const attrs=fields.filter(f=>f.kind==='attr'), slots=attrs.length*items.length;
+    const compact=slots>4000 && attrs.reduce((n,f)=>n+f.cells.length,0)*10<=slots*3;
+    const regular=compact ? fields.filter(f=>f.kind!=='attr') : fields;
+    job.total=regular.length*Math.ceil(items.length/4)+(compact?attrs.length:0);
     yield `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer">
       <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
       <title>比选清单 · ${items.length} 件商品</title>
-      <style>body{margin:3vw auto;max-width:1450px;padding:0 3vw;font:16px/1.65 system-ui,sans-serif;color:#202d2b}h1{font-size:26px}a{color:#10604f}main{overflow:auto;max-height:74vh;border:1px solid #bccdc6;border-radius:10px}table{min-width:100%;border-spacing:0;text-align:left}td,th{white-space:pre-wrap;overflow-wrap:anywhere;border:solid #dce6df;border-width:0 1px 1px 0;min-width:206px;max-width:380px;padding:12px}th{background:#edf5f0;position:sticky;left:0;min-width:110px;max-width:170px}thead th{top:0;left:auto;z-index:2}thead th:first-child{left:0;z-index:3}tr:hover td{background:#f5f9f7}pre{white-space:pre-wrap;overflow-wrap:anywhere}details{padding:10px 0;border-bottom:1px solid #dce6df}summary{cursor:pointer}footer,p{font-size:14px;color:#485a53}@media print{main{max-height:none;overflow:visible}th,td{min-width:0;position:static;padding:4px}table{table-layout:fixed;width:100%;font-size:10px}}</style>
-      <h1>比选清单 · ${items.length} 件商品</h1><p>${esc(job.date.toLocaleString('zh-CN'))} 导出。缺失信息用「—」表示，金额以实际结算为准。点击链接才会联网。</p>
-      <main><table><thead><tr><th>商品</th>${header}</tr></thead><tbody>`;
-    for (const [i,f] of fields.entries()) {
-      yield `<tr><th scope="row">${esc(f.name)}</th>`;
-      let next=0;
-      for (const [column,value] of f.cells) {
-        yield '<td>—</td>'.repeat(column-next)+'<td>'+esc(value)+'</td>';
-        next=column+1;
-      }
-      yield '<td>—</td>'.repeat(items.length-next)+'</tr>';
-      job.done=i+1;
+      <style>
+        *{box-sizing:border-box}body{max-width:1180px;margin:3vw auto;padding:0 3vw;color:#20342f;font:15px/1.55 system-ui,sans-serif;overflow-wrap:anywhere}
+        h1,h2,h3{line-height:1.35;margin:1em 0 .4em}h1{font-size:26px}h2{font-size:21px}h3{font-size:17px}
+        p,footer{margin:.5em 0;color:#50655d;font-size:14px}a,b{color:#10604f}a{text-underline-offset:.18em}
+        nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16em),1fr));gap:6px;margin:1em 0}
+        nav a{padding:9px 12px;background:#edf5f0;text-decoration:none;border-radius:6px}nav span{display:block;font-size:.9em;color:#50655d}
+        .sheet{overflow:auto;margin-bottom:16px}table{border-spacing:0;table-layout:fixed;width:100%;text-align:left}
+        th,td{padding:8px 12px;vertical-align:top;border-bottom:1px solid #dce6df;white-space:pre-wrap}
+        th{background:#f2f7f4;font-weight:400}thead th{background:#dfeee6;font-weight:700}
+        .compare th:first-child{width:140px}.missing,.compact td:last-child{color:#53675f}
+        .compact th:first-child{width:24%}.compact th:last-child{width:26%}.compact b{margin-right:.35em}
+        .source{border-top:1px solid #b8cec4;margin:1em 0}pre{white-space:pre-wrap;font:inherit;margin:.3em 0 1em}
+        footer{margin-top:2em}
+        @media screen{
+          .extended .sheet,.extended .source{content-visibility:auto;contain-intrinsic-block-size:auto 600px}
+          .compare th:first-child{position:sticky;left:0}tr:hover td,:target{background:#f3faf6}
+          nav a:hover{background:#dfeee6}a:focus-visible{outline:2px solid #10604f}
+        }
+        @media screen and (max-width:600px){th,td{padding:6px}}
+        @media print{
+          body{max-width:none;padding:0;margin:0;font-size:10pt;line-height:1.35;color:#111}
+          h1{font-size:16pt}h2{font-size:13pt}h3{font-size:11pt}h1,h2,h3{margin:.6em 0 .25em}
+          h1,h2,h3,.ocr-label,thead{break-after:avoid}h1,h2,h3,b,thead th{font-weight:700}
+          nav{display:block;margin:.5em 0}nav a{display:block;padding:1pt 0;background:none;break-inside:avoid}nav span{display:inline;margin-left:6pt}
+          .sheet{overflow:visible;margin-bottom:7pt}.sheet,.source{content-visibility:visible}
+          .source{margin:.6em 0}footer{margin-top:.7em}
+          table{min-width:0!important}.compare th:first-child{width:20%}
+          th,td{padding:2.5pt 4pt;border-bottom:.5pt solid #ccc;background:none;font-weight:400}
+          thead{display:table-header-group}thead th{border-block:1pt solid #486458}
+          .compare thead div,.back,.guide{display:none}p,footer{font-size:9pt}
+          tr{break-inside:avoid}pre,.source{break-inside:auto}
+        }
+      </style>
+      <body${items.length>4||fields.length>40||job.large?' class="extended"':''}>
+      <h1 id="top">比选清单 · ${items.length} 件商品</h1>
+      <p>${esc(job.date.toLocaleString('zh-CN'))} 导出。金额以实际结算为准。可离线阅读和打印，打开商品或原图链接需联网。</p>
+      <h2>商品目录</h2><p class="guide">点击商品查看来源与图片。<a href="#comparison">查看对比表</a>${compact?'　<a href="#parameters">查看参数明细</a>':''}</p><nav aria-label="商品目录">`;
+    for (const [i,p] of items.entries()) {
+      const id=reportNumber(i);
+      yield `<a href="#source-${id}"><b>${id}</b> ${esc(p.title)}<span>${esc(p.platform)} · ${esc(optionsText(p))}</span></a>`;
     }
-    yield `</tbody></table></main>
-      <h2>来源与图片</h2>`;
+    yield '</nav><main><h2 id="comparison">商品对比</h2>';
+    yield* comparisonTables(items,regular,job);
+    if (compact) yield* compactTables(items.length,attrs,job);
+    yield '</main><h2>来源与图片</h2>';
     job.phase='整理来源与图片'; job.stage=2; job.done=0; job.total=items.length;
-    for (const p of items) {
-      yield `<details><summary>${esc(p.title)} · ${p.detailImageUrls.length} 张图</summary>
+    for (const [index,p] of items.entries()) {
+      const id=reportNumber(index);
+      yield `<article class="source" id="source-${id}"><h3>${id} · ${esc(p.title)} · ${p.detailImageUrls.length} 张图</h3>
       <p>${productLink(p,'返回商品')} · ${esc(p.priceSource)} · ${esc(p.itemId)} · SKU ${esc(p.skuId || '未标注')}</p>
       <p>`;
       for (const [i,url] of p.detailImageUrls.entries())
@@ -851,12 +1002,11 @@
       }
       yield '\n      ';
       for (const r of p.ocr)
-        yield '<p>图 '+(p.detailImageUrls.indexOf(r.url)+1)+' · OCR 文字待复核</p><pre>'+esc(r.text)+'</pre>';
-      yield '</details>';
+        yield '<p class="ocr-label">图 '+(p.detailImageUrls.indexOf(r.url)+1)+' · OCR 文字待复核</p><pre>'+esc(r.text)+'</pre>';
+      yield '<a class="back" href="#top">返回目录 ↑</a></article>';
       job.done++;
     }
-    yield `<p>本页可离线阅读，图片保留原链接。恢复清单请使用 JSON 备份。</p>
-      <footer>PickBench · ${link('https://lzqai.com/','李洲权 lzqai.com')}</footer></html>`;
+    yield `<footer>恢复清单请使用 JSON 备份。　PickBench · ${link('https://lzqai.com/','李洲权 lzqai.com')}</footer></body></html>`;
   }
   // Synchronous string consumers use the same serializer as the download path.
   const exportCSV=items=>Array.from(exportParts('csv',items,{})).join('');
@@ -924,10 +1074,27 @@
     #export-job .status{flex:1 1 250px;min-width:0;overflow-wrap:anywhere}
     #export-job progress{display:block;width:100%;max-width:400px;height:7px;accent-color:var(--green);margin-top:3px}
     #export-job button{min-height:32px;padding:4px 10px}
+    #batches{margin:0 26px 12px;background:#fff8ea;color:#654315;border:1px solid #ead8b8;border-radius:11px;
+      padding:9px 14px;font-size:13px;overflow:auto;overscroll-behavior:contain;max-height:min(41dvh,350px);flex:none;scroll-padding:8px}
+    #batches.later{padding:0;border:0;background:none;margin-bottom:8px;align-self:flex-start}
+    #batches .cluster{gap:6px 10px}#batches p{margin:4px 0 8px}#batches button{min-height:32px;padding:5px 9px}
+    #batches strong{font-size:14px}#batches .batch-copy{flex:1 1 auto}
+    #batch-list{margin:8px 0;padding:0;list-style:none;border-bottom:1px solid #ead8b8}
+    #batch-list li{padding:7px 0;border-top:1px solid #ead8b8}#batch-list time{font-variant-numeric:tabular-nums}
+    #batch-detail{color:var(--ink);background:#fff;padding:10px 12px;border-radius:8px;margin-top:6px}
+    #batch-detail label{display:flex;align-items:flex-start;gap:7px;font-weight:600;cursor:pointer}
+    #batch-detail input{margin-top:2px}#batch-status:not(:empty){padding:0 26px 10px;color:#774506;font-size:13px}
     .form{padding:18px 26px 24px;display:grid;gap:15px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-content:start}
     .wide{grid-column:1/-1}.field{display:grid;gap:5px;font-weight:600;min-width:0}.field input,.field textarea,.field select{width:100%;min-width:0;font-weight:400;padding:9px 11px}
     textarea{resize:vertical;line-height:1.55;min-height:70px}.hint{font-weight:400;font-size:13px;line-height:1.6;color:var(--muted);margin:0}
     .form h3{font-size:16px;margin:0}.form p{margin:0;overflow-wrap:anywhere}.note{padding:12px 15px;background:#eef5f0;border-radius:10px;overflow-wrap:anywhere;white-space:pre-wrap}
+    #unlock{min-width:0;border-top:1px solid var(--line)}#unlock summary{padding:12px 0;font-size:15px}
+    #unlock .hint{background:var(--light);padding:10px 12px;border-radius:8px;margin-bottom:8px}
+    .unlock-row{display:grid;grid-template-columns:16px minmax(90px,20%) 1fr auto;align-items:center;gap:10px;min-height:44px;padding:10px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;cursor:pointer}
+    .unlock-row small{display:block}.unlock-row:has(:checked){color:var(--green);background:var(--light)}
+    .unlock-row:has(:disabled){cursor:default;color:var(--muted)}.unlock-row:has(:disabled)>small,#unlock-edits{color:#80501a}
+    #unlock-edits:not(:empty){padding-top:8px}
+    #unlock .cluster{padding:8px 0}#unlock-count{font-weight:600;color:var(--green)}
     .imgs{display:grid;align-content:start;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:9px;max-height:325px;overflow:auto;padding:6px;overscroll-behavior:contain}
     .imgs article{display:flex;flex-direction:column;align-items:stretch;gap:6px;background:#f4f7f5;border:1px solid var(--line);padding:8px;border-radius:8px}
     .imgs img{display:block;background:white;width:100%;height:145px;object-fit:contain;border-radius:6px}
@@ -989,9 +1156,13 @@
       .tools{order:3;width:100%}.tools>button,.tools>.downloads>button{font-size:13px;padding:7px 10px}.tools{gap:6px}
       .toolbar{padding:0 12px 10px;gap:4px}.toolbar .tab{padding:4px 6px}.desktop{display:none}
       #export-job{padding:6px 12px}#export-job .status{flex-basis:100%}
+      #batches{margin:0 12px 8px;padding:8px 10px;max-height:clamp(78px,95dvh - 350px,40dvh)}#batches .cluster{gap:4px 8px}
+      #batch-list time{width:100%}#batch-status:not(:empty){padding-inline:12px}#batches button{min-height:36px}
       .segments button{padding-inline:6px}.segments output{font-size:12px}.segments input{width:130px}
       th,td,tr>th:first-child{padding:9px;font-size:13px}.value{font-size:19px}.portrait{width:44px;height:53px;font-size:18px}.item{gap:6px}.item strong{font-size:14px}
       .form{grid-template-columns:minmax(0,1fr);gap:12px;padding:14px}.box{padding:16px}footer{padding:10px 14px;gap:7px}footer button{font-size:13px}
+      .unlock-row{grid-template-columns:16px 1fr auto;gap:3px 8px;padding:10px 4px}
+      .unlock-row input{grid-row:1/3;align-self:start;margin-top:3px}.unlock-row span{grid-area:2/2/3/4}
       #dock{left:10px;bottom:max(15px,env(safe-area-inset-bottom))}#dock button{padding:8px}.empty{padding:20px 15px}
     }
     @media(max-height:490px){.bar{padding-block:8px}.toolbar{padding-bottom:6px}footer{padding-block:6px}.portrait{display:none}.item strong{-webkit-line-clamp:1}.bar h2{font-size:18px}}
@@ -1014,7 +1185,7 @@
   const brand=`<div class="brand" aria-hidden="true"><i></i><i></i></div>`;
   const author=link('https://lzqai.com/','李洲权　lzqai.com ↗');
   const closeButton=button('close','×','close','aria-label="关闭"');
-  const uiState={folded:false,group:'',mode:'all',pics:false,screen:'',items:[],all:[],edit:null,pending:null,changed:false};
+  const uiState={folded:false,group:'',mode:'all',pics:false,screen:'',items:[],all:[],edit:null,pending:null,pendingWrites:null,changed:false};
   let timer, undo, listView, undoPosition;
   function notify(s,error=false,back=false) {
     clearTimeout(timer);
@@ -1040,6 +1211,7 @@
       button('fold',uiState.folded?'比 '+count:'‹',uiState.folded?'plain':'plain mini',uiState.folded?'aria-label="展开比选清单"':'aria-label="收起比选清单"');
   }
   function openScreen(name,html) {
+    stopBatchReview();
     if (name!=='list') importRead++;
     const discarded=(name==='edit'||name==='import') && cancelExport();
     uiState.screen=name;
@@ -1060,11 +1232,12 @@
   }
   function close() {
     if (!exitScreen()) return;
+    stopBatchReview();
     importRead++;
     const discarded=cancelExport();
     dialog.close();
     card.replaceChildren(); message.replaceChildren(); ui.append(message);
-    uiState.screen=''; uiState.items=[]; uiState.all=[];
+    uiState.screen=''; uiState.items=[]; uiState.all=[]; uiState.pendingWrites=null;
     listView=null; undoPosition=null;
     countDock();
     if (discarded) notify('清单已关闭，已取消文件导出。');
@@ -1179,9 +1352,147 @@
     }
   }
   const inGroup=items=>items.filter(p=>!uiState.group || p.group===uiState.group);
+  // Only the reminder is re-rendered. Leave the list, drafts and undo notification alone.
+  const batchText={
+    import:['导入清单','请对照原文件检查新增商品、替换项和备注。补漏时可重新预览，保留已有规格。'],
+    ocr:['导入 OCR','请核对图片与识别文字。需要时重新选择本机 OCR 文件，检查匹配结果。'],
+    favorite:['更换首选','请按分组核对首选。没有首选也可能是你原来的选择。'],
+    batch:['批量操作','请对照已有备份核对当前清单。标记中没有商品原值。']
+  };
+  let deferredBatches=new Set();
+  let review=null;
+  function stopBatchReview() {
+    if (review) {
+      clearTimeout(review.check);
+      clearTimeout(review.feedback);
+      review=null;
+    }
+  }
+  function batchStatus(text) {
+    const status=$('#batch-status');
+    clearTimeout(review.feedback);
+    status.textContent=text;
+    review.feedback=setTimeout(()=>status.textContent='',6500);
+  }
+  function startBatchReview(first) {
+    if (!first.batches.length && !first.unknown) return;
+    const state=review={expanded:false,selected:null};
+    // A slow operation may still be active. Delay only filters short-lived markers.
+    function check(previous) {
+      state.check=setTimeout(()=>{
+        if (review!==state || uiState.screen!=='list' || !dialog.open) return;
+        let current;
+        try { current=pendingWrites(GM_listValues()); }
+        catch { batchStatus('暂时无法检查操作记录，请重新打开清单。');return; }
+        uiState.pendingWrites=current;
+        const seen=new Set(batchTokens(previous));
+        if (!batchTokens(current).every(id=>seen.has(id))) return check(current);
+        renderBatchReview();
+      },2000);
+    }
+    check(first);
+  }
+  const batchTokens=({batches,unknown})=>[
+    ...batches.map(b=>JSON.stringify(b)),...(unknown?['unknown-'+unknown]:[])
+  ];
+  function batchRow(b,i) {
+    const [name,hint]=batchText[b.kind], selected=review.selected===b;
+    const time=new Date(b.started).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',
+      hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+    return `<li><div class="cluster"><time>${esc(time)}</time><strong>${name}</strong>
+      <span>计划写入 ${b.count} 件</span><i class="spacer"></i>
+      ${button('batch-review',selected?'收起核对':'核对这批','',
+        'data-index="'+i+'" aria-expanded="'+selected+'" aria-label="'+esc(name+' '+time+'，'+(selected?'收起核对':'核对这批'))+'"')}</div>
+      ${selected?`<div id="batch-detail"><p>${hint}</p>
+        <label><input type="checkbox" id="batch-confirm">我已核对本批结果，并确认其他标签页不再保存这批操作。</label>
+        <p>清除后将不再提醒这批操作。商品和备注保持原样。</p>
+        <div class="cluster">${button('batch-back','返回')}<i class="spacer"></i>
+        ${button('batch-clear','仅清除此批标记','main risk','disabled')}</div></div>`:''}</li>`;
+  }
+  function renderBatchReview(focus) {
+    const panel=$('#batches'), data=uiState.pendingWrites, {batches,unknown,full}=data;
+    const total=batches.length+unknown;
+    panel.hidden=!total;
+    if (!total) {
+      panel.replaceChildren();
+      if (focus) $('#pb-heading').focus({preventScroll:true});
+      return;
+    }
+    const later=!review.expanded && batchTokens(data).every(id=>deferredBatches.has(id));
+    panel.classList.toggle('later',later);
+    const label=review.expanded?'收起':later?'待核对 '+total+' 批':'查看批次';
+    const toggle=button('batch-toggle',label,later?'link':'','aria-expanded="'+review.expanded+'"');
+    const limit=full?'<p>待核对的操作已达上限，暂时无法批量保存。单件操作和备份仍可使用。</p>':'';
+    const warning=unknown?'<p>部分操作记录无法识别，请重新检查并确认脚本版本。</p>':'';
+    const heading=review.expanded?'待核对的操作':'有 '+total+' 批操作尚未确认完成。';
+    panel.innerHTML=later?toggle:`<div class="cluster"><div class="batch-copy"><strong role="status">${heading}</strong>
+        ${review.expanded?'':'其他标签页可能仍在保存，请等保存结束后再核对。'}</div>
+        ${toggle}${button('batch-later','稍后再看','link')}</div>${limit}${warning}
+      ${review.expanded?`<p>按本机开始时间排列。计划件数不代表已完成的进度。</p>
+        ${batches.length?`<ul id="batch-list">${batches.map(batchRow).join('')}</ul>`:''}
+        ${uiState.all.length?'<p>建议先备份全部分组。文件可能含备注、链接和识别原文。</p>':''}
+        <div class="cluster">${uiState.all.length?button('batch-backup','备份当前全部商品'):''}
+          ${button('batch-refresh','重新检查','link')}</div>`:''}`;
+    if (focus) {
+      const target=panel.querySelector(focus) || panel.querySelector('[data-do="batch-toggle"]');
+      target.focus({preventScroll:true});
+      if (target.matches('[data-do="batch-toggle"]')) panel.scrollTop=0;
+      else (target.closest('#batch-detail') || target).scrollIntoView?.({block:'nearest'});
+    }
+  }
+  const toggleFocus='[data-do="batch-toggle"]';
+  function expandBatches(expanded) {
+    review.expanded=expanded;
+    review.selected=null;
+    renderBatchReview(toggleFocus);
+  }
+  function selectBatch(index) {
+    const b=uiState.pendingWrites.batches[index];
+    review.selected=review.selected===b?null:b;
+    renderBatchReview(review.selected?'#batch-confirm':'[data-do="batch-review"][data-index="'+index+'"]');
+  }
+  function refreshBatches(message) {
+    review.selected=null;
+    try {
+      uiState.pendingWrites=pendingWrites(GM_listValues());
+      renderBatchReview(toggleFocus);
+      batchStatus(message || (uiState.pendingWrites.batches.length || uiState.pendingWrites.unknown ?
+        '已重新检查，请核对仍在列表中的操作。':'没有待核对的操作。'));
+    } catch {
+      renderBatchReview(toggleFocus);
+      batchStatus('检查失败，请稍后重新检查。');
+    }
+  }
+  function clearReviewedBatch() {
+    const b=review?.selected;
+    if (!b || !$('#batch-confirm')?.checked || !uiState.pendingWrites.batches.includes(b)) return;
+    if (writing) return batchStatus('本页正在保存，请稍后重新检查。');
+    let feedback;
+    try {
+      const data=GM_getValue(b.key,null);
+      if (data==null && !GM_listValues().includes(b.key)) feedback='这批标记已不存在。';
+      else if (!validMarker(data) || data.kind!==b.kind || data.count!==b.count || data.started!==b.started)
+        feedback='这批标记已变化，请重新检查。';
+      else {
+        GM_deleteValue(b.key);
+        feedback=GM_getValue(b.key,null)==null && !GM_listValues().includes(b.key) ?
+          '已清除这批标记，商品和备注保持原样。':'未能确认清除结果，请重新检查。';
+      }
+    } catch { feedback='未能确认清除结果，请重新检查。'; }
+    refreshBatches(feedback);
+  }
+  function backupCurrentList() {
+    try {
+      const rows=readAll();
+      if (!rows.length) return batchStatus('当前清单为空，无需备份。');
+      requestFile('json',new Blob([exportJSON(rows)],{type:'application/json;charset=utf-8'}),rows,'',batchStatus);
+    } catch { batchStatus('备份请求失败，请检查清单后重试。'); }
+  }
+
   function showList() {
     const revision=GM_getValue(SIGNAL,null);
-    const everything=readAll();
+    const keys=GM_listValues(), everything=readAll(keys);
+    uiState.pendingWrites=pendingWrites(keys);
     uiState.all=everything;
     const groups=unique(everything.map(p=>p.group));
     if (!groups.includes(uiState.group)) uiState.group='';
@@ -1218,7 +1529,9 @@
       ${button('add','＋ 加入当前商品','main')}</section></div>`;
     const foot=`<footer>${button('manual','手动添加','link')}<span class="desktop">本机保存 · ${uiState.group?'默认导出当前分组，含全部字段':'导出含全部字段，图片保留链接'}</span>
       <i class="spacer"></i>${link('https://github.com/lzqai/pickbench','使用说明')} ${author}</footer>`;
-    openScreen('list',head+(n?'<div class="toolbar" id="export-job" hidden></div>'+toolbar+segmentNav(listView)+tableOf(items):empty)+foot);
+    const reviewMarkup='<section id="batches" aria-label="待核对的操作" hidden></section><div id="batch-status" role="status"></div>';
+    openScreen('list',head+reviewMarkup+(n?'<div class="toolbar" id="export-job" hidden></div>'+toolbar+segmentNav(listView)+tableOf(items):empty)+foot);
+    startBatchReview(uiState.pendingWrites);
     if (exportJob) showExport(exportJob);
     if (discarded) notify('分组或清单已变化，原导出已作废。');
     updateRange();
@@ -1449,6 +1762,30 @@
           `<p>${esc(k)}：${esc(v||'—')}${v&&p.manualAttrs.includes(k)?' <small>手填</small>':''}</p>`).join('')||'<p class="hint">暂无其他参数</p>'}
       </div>${p.note?`<div class="wide"><h3>备注</h3><p class="note">${esc(p.note)}</p></div>`:''}`;
   }
+  const lockNames={price:'价格组',selectedOptions:'已选规格',title:'商品名',shop:'店铺'};
+  function unlockFields(p) {
+    if (!p.manual.length && !p.manualAttrs.length) return '';
+    const values={price:priceText(p)+' · '+p.priceLabel+' · '+p.priceSource,
+      selectedOptions:optionsText(p),title:p.title,shop:p.shop};
+    const hints={price:'单价、区间、币种、计价说明和来源一起更新。未采到价格时将显示待核实。',
+      selectedOptions:'仅更新显示规格，仍按原采集选项匹配。'};
+    const rows=kind=>p[kind].map((key,i)=>{
+      const attr=kind==='manualAttrs', removed=attr && !Object.hasOwn(p.attributes,key);
+      const value=attr ? p.attributes[key] : values[key];
+      const hint=attr ? (removed?'再次采到同名参数时才会出现。':'') : hints[key];
+      return `<label class="unlock-row"><input type="checkbox" data-lock="${kind}" data-index="${i}">
+        <strong>${attr?'参数 · '+esc(key):lockNames[key]}</strong>
+        <span>${removed?'已移除':esc(value||'未填写')}${hint?'<small>'+hint+'</small>':''}</span>
+        <small>保留保护</small></label>`;
+    }).join('');
+    return `<details class="wide" id="unlock"><summary>下次采集可更新哪些项？ <small id="unlock-summary">已选 0 项</small></summary>
+      <p class="hint">勾选要解除保护的项。下方显示上次保存的值，解除时不会刷新。以后再次加入同一规格时随页面更新。本次修改的项继续保护。</p>
+      ${rows('manual')}${rows('manualAttrs')}
+      <p id="unlock-edits"></p>
+      <div class="cluster"><span id="unlock-kept">保留 ${p.manual.length+p.manualAttrs.length} 项保护</span>
+        <i class="spacer"></i>${button('clear-unlock','清空选择','link','disabled')}</div>
+    </details>`;
+  }
   function fullEditFields(p) {
     const labels=choices.map(s=>`<option ${s===p.decision?'selected':''}>${s}</option>`).join('');
     return `<label class="field wide">商品名<input id="title" maxlength="300" value="${esc(p.title)}" placeholder="填写此页面对应的商品名"></label>
@@ -1466,7 +1803,7 @@
           <textarea id="attrs" rows="6" placeholder="材质：棉&#10;面料克重：260 g/m²">${esc(linesFor(p))}</textarea></label>
         <label class="field wide">备注<textarea id="note" rows="3" maxlength="3000" placeholder="例：图 3 是加绒款，当前选择的基础款尚未核实。">${esc(p.note)}</textarea></label>
         ${detailsFor(p)}
-        ${p.manual.length||p.manualAttrs.length ? '<label class="wide check"><input id="unlock" type="checkbox">下次采集时允许更新已手动校正的字段</label>' : ''}`;
+        ${unlockFields(p)}`;
   }
   function editor(p,manual=false,photosFirst=false,origin=null) {
     uiState.edit={p,manual,origin}; uiState.changed=false;
@@ -1476,6 +1813,7 @@
         <div class="wide cluster"><strong>${esc(p.platform)}</strong>${productLink(p,'打开原商品 ↗')} <span class="hint">${esc(p.skuId?'SKU '+p.skuId:'未提供 SKU')}</span></div>
         ${origin?fillFields(p,origin.name):fullEditFields(p)}
       </div><footer>${button('back','取消')}<i class="spacer"></i><span class="desktop">校正保留在本机，可导出备份。</span>
+        ${!origin && (p.manual.length||p.manualAttrs.length)?'<span id="unlock-count" role="status">不解除保护</span>':''}
         ${button('save',manual?'加入清单':'保存校正','main')}</footer>`);
     if (origin) {
       $('#fill-value').focus({preventScroll:true});
@@ -1484,10 +1822,13 @@
     }
     // Display strings need not round-trip through the manual entry syntax.
     uiState.edit.initial=Object.fromEntries(all('input[id],textarea[id]',card).map(el=>[el.id,el.value]));
+    $('#unlock')?.addEventListener('toggle',e=>{
+      if (e.target.open) e.target.querySelector('summary').scrollIntoView?.({block:'start'});
+    });
     if (photosFirst) $('#gallery').scrollIntoView?.({block:'start'});
   }
   function onSave() {
-    const {p,manual,initial,origin}=uiState.edit;
+    const {p,origin}=uiState.edit;
     if (origin) {
       const name=origin.name, field=$('#fill-value'), value=clean(field.value);
       const unknown=/^(?:[待未](?:核实|确认|核对)|未知|不确定|不详|不清楚|暂无|无数据|unknown|n\/?a|[-—–?？…]+)$/i;
@@ -1501,14 +1842,29 @@
       // Never parse unrelated attributes through the multiline editor.
       return saveEdit({...p,attributes:{...p.attributes,[name]:value},manualAttrs:unique([...p.manualAttrs,name])});
     }
+    const next=readCorrections();
+    const released=updateUnlock(next);
+    for (const kind of ['manual','manualAttrs']) {
+      const retained=p[kind].filter(k=>!released[kind].has(k));
+      next[kind]=unique([...retained,...next[kind]]);
+    }
+    // Missing images have no checkbox. Keep their references and the original review order.
+    const checked=all('.evidence:checked',ui).map(el=>p.detailImageUrls[Number(el.value)]);
+    next.evidence=unique([...p.evidence.filter(url=>!p.detailImageUrls.includes(url) || checked.includes(url)),...checked]);
+    saveEdit(next,released.manual.size+released.manualAttrs.size);
+  }
+  // Build only this edit's locks. A newly corrected value always wins over a pending release.
+  function readCorrections(preview=false) {
+    const {p,manual,initial}=uiState.edit;
     const val=id=>$(id).value.trim();
     const changed=id=>$('#'+id).value!==initial[id];
-    const next=normalize({...p,title:val('#title')});
+    const next={...p,title:val('#title'),manual:[],manualAttrs:[]};
+    if (!preview) assert(next.title && !/[\r\n]/.test(next.title),'缺少有效的商品名。');
     for (const key of ['shop','group','note']) if (changed(key)) next[key]=val('#'+key);
     next.decision=val('#decision');
     const number=val('#price');
     const price=!changed('price') ? p.price : number ? parseAmount(number) : null;
-    assert(!number || price!=null,'请填非负数字，最多两位小数。');
+    if (!preview) assert(!number || price!=null,'请填非负数字，最多两位小数。');
     const label=changed('label') ? val('#label') : p.priceLabel;
     if (price!==p.price || val('#currency')!==p.currency || label!==p.priceLabel) {
       next.price=price; next.currency=val('#currency'); next.priceSource='手工校正';
@@ -1524,19 +1880,45 @@
       next.manual.push('title');
     }
     if (changed('attrs')) {
-      const fields=editedAttributes($('#attrs').value,p.attributes);
+      let fields;
+      try { fields=editedAttributes($('#attrs').value,p.attributes); }
+      catch (e) {
+        // While a line is incomplete, keep unrelated choices. Save still validates every line.
+        if (!preview) throw e;
+        return next;
+      }
       for (const k of unique([...Object.keys(fields),...Object.keys(p.attributes)]))
         if (fields[k]!==p.attributes[k]) next.manualAttrs.push(k);
       next.attributes=fields;
     }
-    next.manual=unique(next.manual); next.manualAttrs=unique(next.manualAttrs);
-    if ($('#unlock')?.checked) { next.manual=[]; next.manualAttrs=[]; }
-    // Missing images have no checkbox. Keep their references and the original review order.
-    const checked=all('.evidence:checked',ui).map(el=>p.detailImageUrls[Number(el.value)]);
-    next.evidence=unique([...p.evidence.filter(url=>!p.detailImageUrls.includes(url) || checked.includes(url)),...checked]);
-    saveEdit(next);
+    return next;
   }
-  function saveEdit(next) {
+  function updateUnlock(next) {
+    const released={manual:new Set(),manualAttrs:new Set()};
+    if (!$('#unlock')) return released;
+    const {p}=uiState.edit;
+    const boxes=all('#unlock input',card);
+    for (const box of boxes) {
+      const kind=box.dataset.lock, key=p[kind][box.dataset.index];
+      box.disabled=next[kind].includes(key);
+      if (box.disabled) box.checked=false;
+      if (box.checked) released[kind].add(key);
+      const status=box.parentElement.lastElementChild;
+      const text=box.disabled?'本次修改，保护':box.checked?'将随页面':'保留保护';
+      if (status.textContent!==text) status.textContent=text;
+    }
+    const added=next.manual.filter(k=>!p.manual.includes(k)).map(k=>lockNames[k])
+      .concat(next.manualAttrs.filter(k=>!p.manualAttrs.includes(k)).map(k=>'参数 · '+k));
+    const count=released.manual.size+released.manualAttrs.size;
+    $('#unlock-edits').textContent=added.length?'本次新增保护：'+added.join('、'):'';
+    $('#unlock-summary').textContent='已选 '+count+' 项';
+    $('#unlock-kept').textContent='保留 '+(boxes.length+added.length-count)+' 项保护';
+    const status=$('#unlock-count'), text=count?'将解除 '+count+' 项':'不解除保护';
+    if (status.textContent!==text) status.textContent=text;
+    $('[data-do="clear-unlock"]').disabled=!count;
+    return released;
+  }
+  function saveEdit(next,released=0) {
     const edit=uiState.edit, {p,manual,origin}=edit;
     next.updatedAt=now();
     const other=readAll();
@@ -1545,11 +1927,12 @@
     else assert(found && same(found,p),'其他标签页已经更新或移除这件商品。请先复制本次修改，再返回清单重新打开。');
     const demote=!origin && next.decision==='首选' ? other.filter(r=>identity(r)!==identity(next) && r.group===next.group && r.decision==='首选')
       .map(r=>({...r,decision:'保留',updatedAt:now()})) : [];
-    assert(writeChanges([...demote,next],[],other),'清单已变化，请先复制本次修改，再返回清单重新打开。');
+    assert(writeChanges([...demote,next],[],other,'favorite'),'清单已变化，请先复制本次修改，再返回清单重新打开。');
     if (uiState.group) uiState.group=next.group;
     uiState.changed=false; uiState.edit=null;
     if (origin) return returnFromFill(edit,true);
-    showList(); notify('已保存'+(demote.length?'，原首选已标记为保留。':'。'));
+    showList(); notify('已保存'+(demote.length?'，原首选已标记为保留。':'。')+
+      (released?'已允许 '+released+' 项在下次采集同一规格时更新。':''));
   }
   function manualAdd() {
     const route=currentProduct();
@@ -1590,14 +1973,18 @@
   }
 
   let exportJob=null;
-  function requestFile(type,blob,count) {
+  const staleExport='分组或清单已变化，原导出已作废。请重新打开清单。';
+  function requestFile(type,blob,items,group,feedback=notify) {
+    // A writer may stop before publishing SIGNAL. Recheck once at download, not per slice.
+    const current=readAll();
+    assert(sameRows(items,group ? current.filter(p=>p.group===group) : current),staleExport);
     const a=document.createElement('a');
     const url=URL.createObjectURL(blob);
     a.href=url;
     a.download='pickbench-'+now().replace(/\D/g,'').slice(0,17)+'.'+type;
     try { ui.append(a); a.click(); }
     finally { a.remove(); setTimeout(()=>URL.revokeObjectURL(url),30000); }
-    notify('已请求下载 '+count+' 件商品，请在浏览器下载记录中查看。');
+    feedback('已请求下载 '+items.length+' 件商品，请在浏览器下载记录中查看。');
   }
   function showExport(job) {
     const box=$('#export-job');
@@ -1630,20 +2017,20 @@
   }
   function validExport(job) {
     if (job!==exportJob) return false;
-    // All successful writes change SIGNAL. Also check on save in case the listener is late.
+    // SIGNAL is a fast cancellation hint. The download also checks the actual rows.
     let revision;
     try { revision=GM_getValue(SIGNAL,null); }
     catch (err) { cancelExport(); throw err; }
     if (job.group===uiState.group && job.revision===revision) return true;
     cancelExport();
-    notify('分组或清单已变化，原导出已作废。请重新打开清单。',true);
+    notify(staleExport,true);
     return false;
   }
   function saveExport() {
     const job=exportJob;
     if (!job?.blob || !validExport(job)) return;
-    requestFile(job.type,job.blob,job.count);
-    cancelExport();
+    try { requestFile(job.type,job.blob,job.items,job.group); }
+    finally { cancelExport(); }
   }
   function runExport(job) {
     if (job!==exportJob) return;
@@ -1675,12 +2062,12 @@
       fail(err);
     }
   }
-  function download(type,items) {
+  function download(type,items,group=uiState.group) {
     assert(items.length>0,'请先加入商品。');
-    if (type==='json') return requestFile(type,new Blob([exportJSON(items)],{type:'application/json;charset=utf-8'}),items.length);
+    if (type==='json') return requestFile(type,new Blob([exportJSON(items)],{type:'application/json;charset=utf-8'}),items,group);
     assert(!exportJob,'请先保存或取消当前导出。');
     // showList replaces these normalized records on refresh. Never re-read a page of the table.
-    const job={type,count:items.length,group:uiState.group,revision:listView.revision,date:new Date(),
+    const job={type,items,count:items.length,group,revision:listView.revision,date:new Date(),
       buffer:[],units:0,chunks:[]};
     job.parts=exportParts(type,items,job);
     exportJob=job;
@@ -1839,7 +2226,7 @@
   function commitImport() {
     const {items,hits,before}=uiState.pending;
     const {save,adjusted}=hits?{save:items,adjusted:0}:backupPlan(uiState.pending);
-    const current=save.length ? writeChanges(save,[],before) : same(readAll(),before);
+    const current=save.length ? writeChanges(save,[],before,hits?'ocr':'import') : same(readAll(),before);
     if (!current) {
       if (hits) throw Error('清单已在其他标签更新，请重新选择导入文件。');
       uiState.pending={items};
@@ -1853,6 +2240,16 @@
   }
 
   const actions = {
+    'batch-toggle'(){expandBatches(!review.expanded);},
+    'batch-later'(){
+      deferredBatches=new Set(batchTokens(uiState.pendingWrites));
+      expandBatches(false);
+    },
+    'batch-review'(el){selectBatch(Number(el.dataset.index));},
+    'batch-back'(){selectBatch(uiState.pendingWrites.batches.indexOf(review.selected));},
+    'batch-clear':clearReviewedBatch,
+    'batch-refresh'(){refreshBatches();},
+    'batch-backup':backupCurrentList,
     fold(){uiState.folded=!uiState.folded; countDock();},
     add, list:showList, close, back(){
       const edit=uiState.edit;
@@ -1861,6 +2258,11 @@
         if (edit?.origin) returnFromFill(edit);
         else showList();
       }
+    },
+    'clear-unlock'(){
+      for (const box of all('#unlock input',card)) box.checked=false;
+      updateUnlock(readCorrections(true));
+      $('#unlock summary').focus();
     },
     manual:manualAdd, save:onSave, import(){
       if (cancelExport()) notify('已取消之前的文件导出。');
@@ -1889,7 +2291,7 @@
     },
     'save-export':saveExport,
     'cancel-export'(){if (cancelExport()) notify('已取消导出。');},
-    'all-json'(){download('json',uiState.all);},
+    'all-json'(){download('json',uiState.all,'');},
     html(){download('html',uiState.items);},json(){download('json',uiState.items);},csv(){download('csv',uiState.items);}
   };
   function hideMenu() {
@@ -1912,6 +2314,7 @@
   card.addEventListener('change',e=>{
     const el=e.target;
     try {
+      if (el.id==='batch-confirm') $('[data-do="batch-clear"]').disabled=!el.checked;
       if (el.id==='groups') {
         const discarded=cancelExport();
         uiState.group=el.value; showList();
@@ -1953,7 +2356,11 @@
         if (!row.hidden) count++;
       }
       $('#ocr-found').textContent=count+' 张图片';
-    } else uiState.changed=true;
+    } else {
+      uiState.changed=true;
+      if ($('#unlock') && e.target.matches('#title,#shop,#options,#price,#currency,#label,#attrs,[data-lock]'))
+        updateUnlock(readCorrections(true));
+    }
   });
   card.addEventListener('keydown',e=>{
     if (e.key!=='Enter' || e.isComposing || e.keyCode===229) return;
@@ -1970,7 +2377,10 @@
     e.preventDefault();
     if (uiState.edit?.origin) actions.back();
     else if (uiState.screen==='ai') returnToList();
-    else if ($('.menu') && !$('.menu').hidden) hideMenu(); else close();
+    else if ($('.menu') && !$('.menu').hidden) hideMenu();
+    else if (review?.selected) actions['batch-back']();
+    else if (review?.expanded) expandBatches(false);
+    else close();
   });
   // A connected ShadowRoot only exposes a host to page scripts. Keep the list closed until requested.
   function sync() {
